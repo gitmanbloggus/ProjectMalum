@@ -188,12 +188,95 @@ def load_symbols(kc_path: Path) -> tuple[dict[str, int], dict[int, list[str]]]:
     return syms, addr2sym
 
 
+def _mach_o_pointer_formats(raw: bytes) -> tuple[list[tuple[int, int]], dict[int, int]]:
+    """Segment (vmaddr, vmsize) list plus chained-fixup pointer format per segment index."""
+    if len(raw) < 32:
+        raise RuntimeError("kernelcache too small for a Mach-O header")
+    magic, _, _, _, ncmds, _, _, _ = struct.unpack_from("<8I", raw, 0)
+    if magic != 0xFEEDFACF:
+        raise RuntimeError(f"bad Mach-O magic {magic:#010x} while looking for chained fixups")
+    segments: list[tuple[int, int]] = []
+    formats: dict[int, int] = {}
+    off = 32
+    for _ in range(ncmds):
+        if off + 8 > len(raw):
+            raise RuntimeError("truncated Mach-O load command")
+        cmd, cmdsize = struct.unpack_from("<II", raw, off)
+        if cmdsize < 8 or off + cmdsize > len(raw):
+            raise RuntimeError("invalid Mach-O load command size")
+        if cmd == 0x19:  # LC_SEGMENT_64
+            if cmdsize < 72:
+                raise RuntimeError("short LC_SEGMENT_64 command")
+            vmaddr, vmsize = struct.unpack_from("<QQ", raw, off + 24)
+            segments.append((vmaddr, vmsize))
+        elif cmd == 0x80000034:  # LC_DYLD_CHAINED_FIXUPS
+            if cmdsize < 16:
+                raise RuntimeError("short LC_DYLD_CHAINED_FIXUPS command")
+            dataoff, datasize = struct.unpack_from("<II", raw, off + 8)
+            if dataoff + 28 > len(raw) or datasize < 28:
+                raise RuntimeError("truncated chained-fixups header")
+            _, starts_off, *_ = struct.unpack_from("<7I", raw, dataoff)
+            starts = dataoff + starts_off
+            if starts + 4 > len(raw):
+                raise RuntimeError("truncated chained-fixups starts table")
+            seg_count, = struct.unpack_from("<I", raw, starts)
+            for idx in range(seg_count):
+                entry = starts + 4 + 4 * idx
+                if entry + 4 > len(raw):
+                    raise RuntimeError("truncated chained-fixups starts table")
+                rel, = struct.unpack_from("<I", raw, entry)
+                if rel:
+                    seg_starts = starts + rel
+                    if seg_starts + 8 > len(raw):
+                        raise RuntimeError("truncated dyld_chained_starts_in_segment")
+                    pointer_format, = struct.unpack_from("<H", raw, seg_starts + 6)
+                    formats[idx] = pointer_format
+        off += cmdsize
+    return segments, formats
+
+
+def _decode_vtable_ptr(val: int, pointer_format: int) -> int:
+    # Layouts from dyld's mach-o/fixup-chains.h. Kernelcache vtable entries are
+    # chained-fixup encodings in the file, not plain VAs; bind entries (imports)
+    # do not occur in a prelinked kernelcache and are rejected rather than guessed.
+    if pointer_format == 0:
+        return val
+    if pointer_format == 8:  # DYLD_CHAINED_PTR_64_KERNEL_CACHE
+        cache_level = (val >> 30) & 0x3
+        if cache_level != 0:
+            raise RuntimeError(f"unsupported chained-pointer cacheLevel={cache_level} (only 0 is decoded)")
+        return VIRT_BASE + (val & ((1 << 30) - 1))
+    if pointer_format == 1:  # DYLD_CHAINED_PTR_ARM64E
+        if (val >> 62) & 1:
+            raise RuntimeError("unsupported chained bind pointer in vtable")
+        if (val >> 63) & 1:  # authenticated rebase: target is a runtime offset
+            return VIRT_BASE + (val & 0xFFFFFFFF)
+        return val & ((1 << 43) - 1)
+    if pointer_format in (2, 6):  # DYLD_CHAINED_PTR_64 / _64_OFFSET
+        if val >> 63:
+            raise RuntimeError("unsupported chained bind pointer in vtable")
+        target = val & ((1 << 36) - 1)
+        return target if pointer_format == 2 else VIRT_BASE + target
+    raise RuntimeError(f"unsupported chained pointer_format={pointer_format} in vtable")
+
+
 def vtable_slots(raw: bytes, base_addr: int, max_slots: int = 560) -> list[int]:
+    segments, formats = _mach_o_pointer_formats(raw)
+    pointer_format = 0
+    for idx, (vmaddr, vmsize) in enumerate(segments):
+        if vmaddr <= base_addr < vmaddr + vmsize:
+            pointer_format = formats.get(idx, 0)
+            break
     off = base_addr - VIRT_BASE + 16  # skip offset-to-top + RTTI
     slots: list[int] = []
     for i in range(max_slots):
-        val = struct.unpack_from("<Q", raw, off + i * 8)[0]
-        if i > 5 and (val == 0 or val < 0xfffffe0007000000):
+        if off + i * 8 + 8 > len(raw):
+            raise RuntimeError("vtable extends past the end of the kernelcache")
+        raw_val = struct.unpack_from("<Q", raw, off + i * 8)[0]
+        if i > 5 and raw_val == 0:
+            break
+        val = _decode_vtable_ptr(raw_val, pointer_format)
+        if i > 5 and val < 0xFFFFFE0007000000:
             break
         slots.append(val)
     return slots

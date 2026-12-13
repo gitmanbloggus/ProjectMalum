@@ -66,10 +66,11 @@ So the missing producer is: range-extract IM4P -> DER payload ->
 - **Section 4C EL1 shim inject (works):** `inject_el1_shim.py` succeeds on
   the translated image (shim 5,311 B at `0xfffffe0008d80000`), output
   `build/work/vma2_arm64_e.img`.
-- **Section 4B KPI generation (BROKEN on real kernelcache, see below).**
-- **Section 4D real kext build:** not yet run; blocked on 4B output.
+- **Section 4B KPI generation (FIXED, see below).**
+- **Section 4D real kext build (works):** built and injected into a copy of
+  the shimmed image; hook `0xfffffe000a474e8c -> 0xfffffe0008da08f0`.
 
-## Section 4B break: chained-fixup vtable entries
+## Section 4B break and fix: chained-fixup vtable entries
 
 `malum-kext/gen_vma2_kpi.py` fails on the real kernelcache:
 
@@ -85,11 +86,19 @@ and `__DATA` segments. Empirically, for `__ZTV9IOService` slots,
 `VIRT_BASE + (raw & 0xFFFFFFFF)` lands exactly on an `llvm-nm` symbol for
 199/200 slots (the 36-bit mask does not work; bits 32+ are chain metadata).
 
-Next step (not yet implemented): parse `LC_DYLD_CHAINED_FIXUPS` starts per
-segment, decode format-8 rebase targets in `vtable_slots()`, keep the
-synthetic-KPI path unchanged, add a regression test, and validate that every
-`find_slot()` call in `main()` resolves on the real kernelcache before
-attempting the section 4D build.
+Fixed in `malum-kext/gen_vma2_kpi.py`: parse `LC_DYLD_CHAINED_FIXUPS`
+starts per segment and decode in `vtable_slots()` — format 8
+(`DYLD_CHAINED_PTR_64_KERNEL_CACHE`, layout `target:30, cacheLevel:2,
+diversity:16, addrDiv:1, key:2, next:12, isAuth:1` per dyld's
+`mach-o/fixup-chains.h`) as `VIRT_BASE + target` with `cacheLevel != 0`
+rejected explicitly; formats 1/2/6 handled per the same header, bind
+pointers and unknown formats raise `RuntimeError` instead of guessing.
+The synthetic-KPI path is unchanged. Two regression tests in
+`tests/test_kpi_gen.py` build a minimal chained Mach-O (they failed before
+the fix). Validation on the real kernelcache: generation succeeds —
+`[KPI-GEN] Resolved 140 KPIs & 68 vtable slots` — and the section 4D real
+build compiles and injects cleanly (see above). Python tests: 20 pass;
+`./scripts/check.sh` PASSED.
 
 ## Section 2: `appledt` format validated, implementation pending
 
@@ -113,9 +122,9 @@ layout. Acceptance criterion for the implementation: byte-identical
 
 ## Still open
 
-- Section 4D real kext build (after 4B), section 5 pack (needs section 2
-  plus TrustCache/ramdisk inputs from the rootfs fetch groups), section 6
-  blank-SD installer (does not exist; card stays untouched).
+- Section 5 pack (needs section 2 plus TrustCache/ramdisk inputs from the
+  rootfs fetch groups), section 6 blank-SD installer (does not exist; card
+  stays untouched).
 - TRACE questions Q1 (upstream `MALUM_PROBES_DIR`), Q4 (TrustCache set),
   Q5 (256 GB SD layout), Q6 (UART capture) remain open. Q2/Q3 are answered
   above.

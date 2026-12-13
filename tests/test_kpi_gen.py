@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,48 @@ sys.path.insert(0, str(REPO_ROOT / "malum-kext"))
 import gen_vma2_kpi  # noqa: E402
 
 
+def _chained_kernelcache(slot_raws: list[int]) -> bytes:
+    """Minimal Mach-O with one format-8 (64 kernel cache) chained segment."""
+    buf = bytearray(0x3000)
+    seg_cmd = struct.pack(
+        "<II16sQQQQIIII",
+        0x19, 72, b"__DATA_CONST",
+        gen_vma2_kpi.VIRT_BASE, 0x100000, 0, 0x3000,
+        3, 3, 0, 0,
+    )
+    fix_cmd = struct.pack("<IIII", 0x80000034, 16, 0x800, 60)
+    struct.pack_into("<8I", buf, 0, 0xFEEDFACF, 0x0100000C, 0, 12, 2, len(seg_cmd) + len(fix_cmd), 0, 0)
+    buf[32:32 + len(seg_cmd)] = seg_cmd
+    buf[32 + len(seg_cmd):32 + len(seg_cmd) + len(fix_cmd)] = fix_cmd
+    struct.pack_into("<7I", buf, 0x800, 0, 28, 0, 0, 0, 1, 0)
+    struct.pack_into("<II", buf, 0x800 + 28, 1, 8)
+    struct.pack_into("<IHHQIH", buf, 0x800 + 28 + 8, 24, 0x4000, 8, 0, 0, 1)
+    struct.pack_into("<H", buf, 0x800 + 28 + 8 + 22, 0xFFFF)
+    for i, raw in enumerate(slot_raws):
+        struct.pack_into("<Q", buf, 0x1000 + 16 + i * 8, raw)
+    return bytes(buf)
+
+
+def _kernel_cache_ptr(target_off: int, cache_level: int = 0) -> int:
+    # dyld_chained_ptr_64_kernel_cache_rebase: target:30, cacheLevel:2,
+    # diversity:16, addrDiv:1, key:2, next:12, isAuth:1
+    return target_off | (cache_level << 30) | (0x3771 << 32) | (1 << 48) | (1 << 63)
+
+
 class TestGenVma2Kpi(unittest.TestCase):
+    def test_vtable_slots_decodes_kernel_cache_chained_pointers(self) -> None:
+        targets = [0x12340, 0x20000, 0x23450, 0x30000, 0x31000, 0x32000]
+        raws = [_kernel_cache_ptr(t) for t in targets] + [0]
+        raw = _chained_kernelcache(raws)
+        slots = gen_vma2_kpi.vtable_slots(raw, gen_vma2_kpi.VIRT_BASE + 0x1000)
+        self.assertEqual(slots, [gen_vma2_kpi.VIRT_BASE + t for t in targets])
+
+    def test_vtable_slots_rejects_nonzero_cache_level(self) -> None:
+        raws = [_kernel_cache_ptr(0x12340, cache_level=1)] + [_kernel_cache_ptr(0x20000)] * 6
+        raw = _chained_kernelcache(raws)
+        with self.assertRaises(RuntimeError):
+            gen_vma2_kpi.vtable_slots(raw, gen_vma2_kpi.VIRT_BASE + 0x1000)
+
     def test_synthetic_mode_emits_all_required_kpis_and_slots(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             out_dir = Path(td)
