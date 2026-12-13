@@ -146,7 +146,7 @@ def build_commands(
     skip_data_zeroing: bool = False,
 ) -> list[list[str]]:
     cmds: list[list[str]] = []
-    sgdisk = ["sgdisk", "-o"]
+    sgdisk = ["sgdisk", "-g", "-o"]  # -g: permit replacing an MBR table whose entries overlap the new backup GPT
     for part in plan:
         sgdisk += [
             f"--new={part.index}:{part.start_lba}:{part.end_lba}",
