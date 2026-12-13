@@ -234,6 +234,24 @@ the staged kernel against it with the Pi 4B logging serial; (3) only then
 test `pi5_provision_sd.py --execute` on a spare card, followed by the
 on-device apfs_grow expansion/Preboot/VM/Data + volume-group steps.
 
+Executed 2026-12-13 (user home, Pi 4B SSH + UART): the 256 GB card was
+wiped and provisioned from the Pi 4B (`/dev/sda`, verified GPT/EFI/APFS
+heads), the Pi 5 booted the final kernel from it to APFS mount-complete
+and launchd, then watchdog-reboot-loops on the missing Preboot volume
+(expected). A BaseSystem single-user variant kernel (`-s`, `rd=disk0s2`)
+was then placed on the EFI partition (OS kernel kept as
+`kernel_2712_os.img`) and boots the Pi 5 to a `-sh-3.2#` shell on the
+BaseSystem root (`macOS Base System`, mount-complete disk3s1).
+`diskutil` exists in BaseSystem but refuses to run in single-user mode
+(DiskManagement framework unavailable); `newfs_apfs` works in SU (proven
+in QEMU, options must precede the device). Remaining provisioning:
+expand the OS container (13.6->160 GiB, needs APFSContainerResize via a
+guest tool — `malum-xlate/apfs_grow.c` sources exist but no SDK-built
+binary; delivery via EFI FAT + mount_msdosfs or serial is unsolved),
+create Preboot/VM/Data with `newfs_apfs -A -v <name> -R <role> rdisk<N>`,
+populate Cryptexes/OS from the SystemOS image, bind the volume group,
+then restore `kernel_2712_os.img` as the boot kernel.
+
 ## Still open
 
 - Section 6 blank-SD provisioning: `malum-bmc/host/pi5_provision_sd.py`
