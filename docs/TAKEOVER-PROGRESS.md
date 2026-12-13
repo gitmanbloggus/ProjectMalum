@@ -138,17 +138,64 @@ spot-checked (103 nodes, 54 MHz root clock, dram/nvram props, `disp0`
 added, cpu4+ dropped, `ARM,gicv2`). Synthetic regression tests in
 `tests/test_appledt.py` (7 tests, no Apple bytes committed).
 
+## Rootfs fetch and QEMU Restore boot
+
+All fetch groups were range-downloaded and AEA-decrypted in the Distrobox
+(`fetch_macos27_rootfs.py`, `MALUM_LZFSE_SO` pointing at the system
+liblzfse): trustcaches, basesystem (1,248 MiB), appos (31 MiB), systemos
+(2,304 MiB) and OS (10,752 MiB), HMAC-verified at decrypt time. Only the
+basesystem DMG is UDIF (converted with `dmg_to_raw.py`); the OS, SystemOS
+and AppOS payloads are already raw APFS images after decryption.
+
+`boot_vma2_qemu.py` now boots macOS 27.2.1 on QEMU `virt` to a mounted
+Restore RAMDisk root and running launchd (serial log evidence in the
+working tree's `build/work/`):
+
+- TrustCache placement follows the Pi pack layout (`TC_PA == PHYS_BASE ==
+  0x42F04000`, `VIRT_BASE` slided by `-0x100000`). The old QEMU constants
+  panicked in `arm_vm_init` twice: first `TrustCache region is in an
+  unexpected place` (TC above segLOWEST), then `phystokv: illegal PA`
+  (TC below physBase) — both messages were recovered from guest stack
+  memory via the QEMU monitor, as the panics occur before serial output.
+- The DT now sets `boot-ramdmg-size`/`boot-ramdmg-extents` plus
+  `boot-uuid`/`apfs-preboot-uuid` (`D10C5F4D-…`, the ramdisk volume UUID),
+  so XNU mounts the APFS ramdisk (`mount-complete volume ramdisk`)
+  instead of the legacy `rd=md0` HFS-only path.
+- The Restore RAMDisk's own TrustCache v1 (`141-12288-179.dmg.trustcache`,
+  type `rtsc`, 1,058 entries) was missing from the fetch script's
+  trustcaches list (now added). Without it AMFI rejects
+  `/usr/lib/libSystem.B.dylib` (its CDHashes are only in that module).
+  The QEMU external TrustCache is a 2-module container (merged v2 modules
+  for kernel/OS/SystemOS/AppOS plus the ramdisk v1 module).
+- The script now uses the shim-injected `vma2_arm64_e.img` (plain
+  translated image faults on EL0 PAC in launchd; with the shim,
+  `[EL1-(e) TIER1]` rewrites run), passes `-nic none` (no
+  `efi-virtio.rom` in Debian's QEMU packages), and allows 120 s for TCG.
+- Result: `BSD root: md0`, APFS mount-complete, `load_init_program:
+  /sbin/launchd`, libignition hello, launchd bootstrapper in Restore mode
+  (`Restore environment starting`, SIP engaged, boot tasks skipped).
+  Remaining noise: `kernelmanagerd` dies entering its sandbox
+  (temporary directory EIO) and launchd waits on IONVRAM matching; the
+  `enable_usb` checkpoint had not completed within the TCG window.
+
+The Pi pack with the real merged TrustCache (18,863 entries from four
+modules, plus the ramdisk module via the multi-module container path)
+produces `kernel_2712_macos27_realTC.img`; with `--with-ramdisk` the DT
+carries the boot-ramdmg extents for the 356 MiB Restore RAMDisk.
+
 ## Still open
 
-- Section 5 pack with real inputs (TrustCache set and ramdisk from the
-  rootfs fetch groups; the end-to-end pack above used a dummy empty
-  TrustCache), section 6 blank-SD installer (does not exist; card stays
-  untouched).
+- Section 6 blank-SD installer (does not exist; card stays untouched): the
+  OS/SystemOS/AppOS raw APFS images are fetched, but the documented
+  EFI/Base/OS/Cryptex/Data layout commands (TRACE Q5) are still unwritten.
+- A standalone repo tool to emit the wrapped multi-module TrustCache
+  container (currently assembled ad hoc for the QEMU run).
 - TRACE question Q1 (upstream `MALUM_PROBES_DIR` contents) is now moot for
   import purposes (in-repo reconstruction), though upstream's exact
   `resolve_placeholders`/`nvram` semantics remain unverifiable. Q4
-  (TrustCache set), Q5 (256 GB SD layout), Q6 (UART capture) remain open.
-  Q2/Q3 are answered above.
+  (TrustCache set) is answered for the kernel/OS/SystemOS/AppOS/ramdisk
+  modules above. Q6 (UART capture) is answered in practice by the QEMU
+  monitor/serial procedure. Q2/Q3 are answered above.
 
 All downloaded/built artifacts live under gitignored `build/`; the working
 tree is otherwise clean.

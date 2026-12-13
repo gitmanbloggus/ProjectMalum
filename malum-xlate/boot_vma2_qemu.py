@@ -13,7 +13,7 @@ WORK = Path(os.environ.get("MALUM_WORK_DIR", "build/work"))
 DT_IN = Path(os.environ.get("MALUM_DOWNLOADS_DIR", "build/downloads/macos27-27.2.1-26B131")) / "DeviceTree.vma2macosap.bin"
 RD_IMG = WORK / "ramdisk.raw"
 TC_IMG = WORK / "ramdisk.trustcache"
-KC_IMG = WORK / "vma2_arm64.img"
+KC_IMG = WORK / "vma2_arm64_e.img"  # shim-injected (+kext) image; plain vma2_arm64.img faults on EL0 PAC in launchd
 
 # 1. Compile & link vma2_el2.bin at 0x40080000
 ld_script = SRC / "malum_el2.ld"
@@ -33,12 +33,12 @@ print(f"[BUILD] vma2_el2.bin: {(WORK / 'vma2_el2.bin').stat().st_size} bytes")
 dt = DeviceTree(DT_IN.read_bytes())
 dt.resolve_placeholders()
 
-PHYS_BASE = 0x43004000  # matches VIRT_BASE & 0x1ffffff (0x01004000) for 32 MiB L2 blocks!
+PHYS_BASE = 0x42F04000  # pack layout: TrustCache at physBase, kernel 1 MiB above at 0x43004000
 MEM_SIZE  = 0xBC000000  # ~2.93 GiB
-VIRT_BASE = 0xfffffe0007004000
+VIRT_BASE = 0xfffffe0006F04000  # Mach-O __TEXT vmaddr 0x7004000 slid by -0x100000
 DT_PA     = 0x48200000
 BA_PA     = 0x48280000
-TC_PA     = 0x48300000
+TC_PA     = 0x42F04000  # arm_vm_init requires phystokv(TC_PA) >= physBase and < segLOWEST
 TC_SZ     = TC_IMG.stat().st_size
 RD_PA     = 0x48400000
 RD_SZ     = RD_IMG.stat().st_size
@@ -63,6 +63,13 @@ dt.set("/device-tree/memory", "reg", struct.pack("<QQ", PHYS_BASE, MEM_SIZE))
 # Attach RAMDisk + TrustCache in /chosen/memory-map
 dt.put("/device-tree/chosen/memory-map", "RAMDisk", struct.pack("<QQ", RD_PA, RD_SZ))
 dt.put("/device-tree/chosen/memory-map", "TrustCache", struct.pack("<QQ", TC_PA, TC_SZ))
+
+# APFS RAMDisk mount: rd=md0 alone only attempts HFS (errno 22/19 on APFS);
+# the kernel needs the boot-ramdmg extents + volume UUID (guide SS3.3).
+dt.put("/device-tree/chosen", "boot-ramdmg-size", struct.pack("<Q", RD_SZ))
+dt.put("/device-tree/chosen", "boot-ramdmg-extents", struct.pack("<QQ", RD_PA, RD_SZ))
+dt.put("/device-tree/chosen", "boot-uuid", b"D10C5F4D-49C2-499F-96A2-16C7463AC473\x00")
+dt.put("/device-tree/chosen", "apfs-preboot-uuid", b"D10C5F4D-49C2-499F-96A2-16C7463AC473\x00")
 
 # Trim CPUs to 4 cores (matching Pi 5!)
 for i in range(4, 32):
@@ -112,6 +119,7 @@ cmd = [
     "-smp", "4",
     "-m", "4G",
     "-nographic",
+    "-nic", "none",
     "-kernel", str(WORK / "vma2_el2.bin"),
     "-device", f"loader,file={KC_IMG},addr=0x43004000,force-raw=on",
     "-device", f"loader,file={WORK / 'vma2_qemu.dt'},addr=0x48200000,force-raw=on",
@@ -121,7 +129,7 @@ cmd = [
 ]
 print("[QEMU] Booting macOS 27.2.1 (26B131) + Restore RAMDisk (rd=md0) on Cortex-A76...", flush=True)
 try:
-    r = subprocess.run(cmd, timeout=30, capture_output=True, text=True)
+    r = subprocess.run(cmd, timeout=120, capture_output=True, text=True)
     print(r.stdout)
     if r.stderr: print("STDERR:", r.stderr)
 except subprocess.TimeoutExpired as e:

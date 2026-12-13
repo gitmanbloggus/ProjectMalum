@@ -46,6 +46,7 @@ TARGETS = {
     "trustcaches": [
         "Firmware/022-22150-178.dmg.aea.trustcache",
         "Firmware/141-12228-174.dmg.aea.trustcache",
+        "Firmware/141-12288-179.dmg.trustcache",
         "Firmware/141-12293-176.dmg.aea.trustcache",
         "Firmware/141-12233-179.dmg.trustcache",
     ],
