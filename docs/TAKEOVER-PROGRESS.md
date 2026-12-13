@@ -206,6 +206,34 @@ the volume group is the on-device `apfs_grow` provisioning step from
 guide milestone 11, not something to fake offline. The ramdisk boot above
 remains the deepest verified boot.
 
+## Pi 5 home test plan (Pi 4B as console/netboot host)
+
+The user has a spare Pi 4B at home and UART jumpers are already wired
+between the boards (no Pico BMC needed):
+Pi4 pin 8 (TX) -> Pi5 pin 10 (RX), Pi4 pin 10 (RX) -> Pi5 pin 8 (TX),
+GND pin 6 <-> pin 6. Both are 3.3 V logic; do not connect 5 V/3.3 V rails.
+
+Pi 4B prep: `enable_uart=1` in config.txt (PL011 on header pins as
+`/dev/ttyAMA0`), remove `console=serial0` from cmdline.txt, and disable
+`serial-getty@ttyAMA0` so its login prompt does not drive the Pi 5 RX.
+Console capture: `screen /dev/ttyAMA0 115200` (Ctrl-A H to log). The Pi 5
+side already sets `enable_uart=1`/`uart_2ndstage=1` in
+`malum-xlate/config.pi5.txt`, so bootloader + kernel serial (`serial=3`)
+land on those pins.
+
+Staged on the host (not yet run against hardware):
+- `build/tftp/kernel_2712.img` + `config.txt` — final packed image for
+  EEPROM netboot test against an already-prepared SD card (zero card risk;
+  needs a LAN DHCP/TFTP server, e.g. dnsmasq proxy-DHCP on the Pi 4B, and
+  a Pi 5 EEPROM BOOT_ORDER that tries network boot).
+- `build/pi-firmware/` — start4.elf/fixup4.dat/bootcode.bin/DTB for the
+  SD provisioner's EFI partition.
+
+Home sequence: (1) check the existing SD card layout first; (2) netboot
+the staged kernel against it with the Pi 4B logging serial; (3) only then
+test `pi5_provision_sd.py --execute` on a spare card, followed by the
+on-device apfs_grow expansion/Preboot/VM/Data + volume-group steps.
+
 ## Still open
 
 - Section 6 blank-SD provisioning: `malum-bmc/host/pi5_provision_sd.py`
