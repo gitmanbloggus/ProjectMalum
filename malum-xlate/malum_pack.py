@@ -18,6 +18,7 @@ from pathlib import Path
 if os.environ.get("MALUM_PROBES_DIR"): sys.path.insert(0, os.environ["MALUM_PROBES_DIR"])
 from appledt import DeviceTree, Property
 from nvram import NVRAMBootSpec, empty_bank
+from trustcache import build_external_tc, unwrap_im4p
 
 SRC   = Path(__file__).resolve().parent
 WORK  = Path(os.environ.get("MALUM_WORK_DIR", "build/work"))
@@ -84,23 +85,6 @@ def main():
     dt = DeviceTree(DT_IN.read_bytes())
     dt.resolve_placeholders()
 
-    def _unwrap_tc(raw_tc: bytes) -> bytes:
-        if len(raw_tc) >= 4 and struct.unpack_from("<I", raw_tc, 0)[0] in (1, 2):
-            return raw_tc
-        if raw_tc[:1] == b"\x30":
-            def _tlv(b, o):
-                t = b[o]; o += 1; length = b[o]; o += 1
-                if length & 0x80:
-                    nb = length & 0x7f; length = int.from_bytes(b[o:o+nb], "big"); o += nb
-                return t, o, o + length
-            _, pos, end = _tlv(raw_tc, 0)
-            elems = []
-            while pos < end:
-                t, vs, ve = _tlv(raw_tc, pos); elems.append((t, raw_tc[vs:ve])); pos = ve
-            assert len(elems) >= 4 and elems[0][1] == b"IM4P" and elems[3][0] == 0x04
-            return elems[3][1]
-        return raw_tc
-
     def _macho_cdhashes(bin_path: Path) -> list:
         import hashlib
         b = bin_path.read_bytes()
@@ -145,51 +129,29 @@ def main():
         return hashes
 
     if args.trustcaches:
-        mods = [_unwrap_tc(Path(p.strip()).read_bytes()) for p in args.trustcaches.split(",") if p.strip()]
-        # Merge all TrustCache v2 entry tables into ONE sorted Module 0 so XNU loads 100%
-        # of entries (XNU skips external module indices >= 2 as engineering trustcaches).
-        if all(len(m) >= 24 and struct.unpack_from("<I", m, 0)[0] == 2 for m in mods):
-            by_hash = {}
-            base_uuid = mods[0][4:20]
-            for m in mods:
-                cnt = struct.unpack_from("<I", m, 20)[0]
-                assert len(m) == 24 + cnt * 24, f"Unexpected TCv2 size {len(m)} for {cnt} entries"
-                for i in range(cnt):
-                    ent = m[24 + i * 24 : 24 + (i + 1) * 24]
-                    cdhash = ent[:20]
-                    if cdhash not in by_hash:
-                        # Clear constraint_category (byte 22) so unsealed Macintosh HD binaries
-                        # never hit AMFI Launch Constraint Violations while keeping platform trust.
-                        by_hash[cdhash] = ent[:22] + b"\x00\x00"
-            if args.extra_bins:
-                for bp in [Path(x.strip()) for x in args.extra_bins.split(",") if x.strip()]:
-                    for cdh in _macho_cdhashes(bp):
-                        # TrustCache v2 entry: 20B cdhash + hash_type(2=SHA256) + flags(0) + constraint(0) + pad(0)
-                        by_hash[cdh] = cdh + bytes([2, 0, 0, 0])
-                        print(f"[PI5-M27] Added TrustCache CDHash for {bp.name}: {cdh.hex()}")
-            if args.extra_cdhashes:
-                for hx in [x.strip() for x in args.extra_cdhashes.split(",") if x.strip()]:
-                    cdh = bytes.fromhex(hx)
-                    assert len(cdh) == 20, f"Invalid 20-byte CDHash hex: {hx}"
-                    by_hash[cdh] = cdh + bytes([2, 0, 0, 0])
-                    print(f"[PI5-M27] Added raw TrustCache CDHash: {cdh.hex()}")
-            sorted_entries = [by_hash[k] for k in sorted(by_hash.keys())]
-            merged = struct.pack("<I", 2) + base_uuid + struct.pack("<I", len(sorted_entries)) + b"".join(sorted_entries)
-            tc_blob = struct.pack("<II", 1, 8) + merged
-            print(f"[PI5-M27] Merged {len(mods)} TrustCache v2 files -> 1 module ({len(sorted_entries):,} entries, {len(tc_blob):,} B)")
+        # build_external_tc merges all-v2 inputs into one sorted module so XNU
+        # loads 100% of entries, and packs mixed v1/v2 inputs as raw modules.
+        mod_paths = [Path(p.strip()) for p in args.trustcaches.split(",") if p.strip()]
+        extra_hashes: list[bytes] = []
+        if args.extra_bins:
+            for bp in [Path(x.strip()) for x in args.extra_bins.split(",") if x.strip()]:
+                for cdh in _macho_cdhashes(bp):
+                    extra_hashes.append(cdh)
+                    print(f"[PI5-M27] Added TrustCache CDHash for {bp.name}: {cdh.hex()}")
+        if args.extra_cdhashes:
+            for hx in [x.strip() for x in args.extra_cdhashes.split(",") if x.strip()]:
+                cdh = bytes.fromhex(hx)
+                extra_hashes.append(cdh)
+                print(f"[PI5-M27] Added raw TrustCache CDHash: {cdh.hex()}")
+        tc_blob = build_external_tc([p.read_bytes() for p in mod_paths], extra_hashes)
+        n_mods, first_off = struct.unpack_from("<II", tc_blob, 0)
+        if n_mods == 1 and struct.unpack_from("<I", tc_blob, first_off)[0] == 2:
+            n_entries = struct.unpack_from("<I", tc_blob, first_off + 20)[0]
+            print(f"[PI5-M27] Merged {len(mod_paths)} TrustCache v2 files -> 1 module ({n_entries:,} entries, {len(tc_blob):,} B)")
         else:
-            hdr_sz = 4 + 4 * len(mods)
-            offs = []
-            body = bytearray()
-            for m in mods:
-                while (hdr_sz + len(body)) % 16 != 0:
-                    body.append(0)
-                offs.append(hdr_sz + len(body))
-                body.extend(m)
-            tc_blob = struct.pack(f"<I{len(mods)}I", len(mods), *offs) + bytes(body)
-            print(f"[PI5-M27] Packed {len(mods)} TrustCache modules ({len(tc_blob):,} B)")
+            print(f"[PI5-M27] Packed {len(mod_paths)} TrustCache modules ({len(tc_blob):,} B)")
     elif args.trustcache is not None:
-        raw_tc = _unwrap_tc(args.trustcache.read_bytes())
+        raw_tc = unwrap_im4p(args.trustcache.read_bytes())
         tc_blob = struct.pack("<II", 1, 8) + raw_tc if (len(raw_tc) >= 4 and struct.unpack_from("<I", raw_tc, 0)[0] in (1, 2)) else raw_tc
     else:
         tc_blob = TC_IMG.read_bytes()
