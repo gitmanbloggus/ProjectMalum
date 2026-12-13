@@ -178,6 +178,11 @@ working tree's `build/work/`):
 - Result: `BSD root: md0`, APFS mount-complete, `load_init_program:
   /sbin/launchd`, libignition hello, launchd bootstrapper in Restore mode
   (`Restore environment starting`, SIP engaged, boot tasks skipped).
+  With `-s` appended to the boot-args the same boot reaches an interactive
+  single-user root shell on serial (`localhost:/ root#`, `uname -a` ->
+  Darwin 27.2.0 arm64, `/dev/md0 on / (apfs, local, read-only, journaled)`);
+  the ramdisk ships `bash`, `mount_apfs`, `newfs_apfs`, `fdisk` and `hdik`
+  for in-guest provisioning experiments.
   Remaining noise: `kernelmanagerd` dies entering its sandbox
   (temporary directory EIO) and launchd waits on IONVRAM matching; the
   `enable_usb` checkpoint had not completed within the TCG window.
