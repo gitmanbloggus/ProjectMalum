@@ -240,9 +240,30 @@ on-device apfs_grow expansion/Preboot/VM/Data + volume-group steps.
   implements the documented layout (EFI 512 MiB / Base 3 GiB / OS 160 GiB /
   Cryptex 8 GiB / Data remainder) as a dry-run-first host tool with target
   identity/mounted-device refusals, source size+APFS-magic validation, and
-  synthetic unit tests. Its `--execute` path has intentionally not been run
-  against any device; online APFS expansion/volume-group creation remains
-  the documented on-device `apfs_grow` step (TRACE Q5 layout answered).
+  synthetic unit tests. It was executed successfully on the user's real
+  256 GB card via the Pi 4B (`sgdisk -g` needed for MBR->GPT replacement;
+  layout, EFI contents and APFS slice heads verified read-only afterwards).
+  Online APFS expansion/volume-group creation remains the documented
+  on-device `apfs_grow` step (TRACE Q5 layout answered).
+
+### First Pi 5 hardware boot (2026-12-13)
+
+The provisioned card boots the packed kernel on physical Pi 5 hardware:
+stage-1 relocator -> EL2 stub (4-core PSCI) -> XNU -> RavynPi5SDHCI ->
+GPT `macOS27-OS@3` -> APFS mount-complete `Macintosh HD` -> launchd ->
+ignition stops at the missing Preboot volume and the watchdog reboot-loops
+the boot. Pi 4B UART capture (GPIO header, cross-wired pin8<->pin10,
+115200): the Pi 5 factory default routes UART10 (`ttyAMA10`) to the GPIO
+header; `enable_uart=1` remaps UART0 there instead, which the macOS card
+needs because XNU binds UART0. Pi 4B prep that worked: `enable_uart=1` +
+`dtoverlay=miniuart-bt` (frees PL011 as `/dev/ttyAMA0`), no serial console
+in cmdline, serial-getty disabled.
+
+QEMU note: the hybrid-DT ramdisk boot that succeeded once (SU5) now hangs
+deterministically after the first SMC trap on gic-version=3 (sampled PC in
+a CNTVCT/shared-counter spin, EL2 timer/SMP rendezvous area), while the
+gic-version=2 PCIe configuration boots reliably. Use gic-version=2 for
+hybrid/PCIe QEMU boots.
 - The QEMU run stalls at launchd's `enable_usb` checkpoint (blocking
   "standardRestore" USB wait with no USB host device present), and
   `kernelmanagerd` dies entering its sandbox (temporary directory EIO)
