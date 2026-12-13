@@ -100,34 +100,55 @@ the fix). Validation on the real kernelcache: generation succeeds —
 build compiles and injects cleanly (see above). Python tests: 20 pass;
 `./scripts/check.sh` PASSED.
 
-## Section 2: `appledt` format validated, implementation pending
+## Section 2: `appledt`/`nvram` implemented
 
-`malum_pack.py` / `boot_vma2_qemu.py` / `boot_vma2_pcie.py` still cannot
-import `appledt`/`nvram` from a bare clone (`ModuleNotFoundError`).
-The decompressed vma2 DeviceTree blob was parsed successfully with the
-format: node = `u32le n_properties, u32le n_children`; property =
+Clean-room `malum-xlate/appledt.py` and `malum-xlate/nvram.py` are now in
+the repo, so the three callers import them from a bare clone (the
+`MALUM_PROBES_DIR` override still takes precedence when set). Format:
+node = `u32le n_properties, u32le n_children`; property =
 `name[32] NUL-padded, u32le length|flags, value padded to 4 bytes`;
-children follow recursively. A throwaway probe consumed exactly
-61,212/61,212 bytes, found 139 nodes and every path the callers use
-(`/device-tree/cpus`, `/chosen`, `/chosen/memory-map`, `/arm-io/uart0`,
-`/arm-io/gic`, `/memory`, `/defaults`, `/port-virtual-1`).
-Every node already has a sequential `AAPL,phandle` (1..139). Flag
-`0x80000000` on a property marks a directive value (`syscfg/...`,
-`macaddr/...`) resolved by the bootloader at runtime.
+children follow recursively — matching the legacy serializer in
+`malum-bmc/host/pack_pi5_netboot_xnu.py` and consuming the real blob
+exactly (61,212/61,212 bytes, 139 nodes).
 
-Still unknown before writing `appledt.py`: exact `set` vs `put` semantics,
-what `resolve_placeholders()` must do, and the `nvram.empty_bank()` CHRP-v2
-layout. Acceptance criterion for the implementation: byte-identical
-`serialize(parse(DeviceTree.vma2macosap.bin))` round-trip, plus unit tests.
+Semantics pinned against the real blob: every `set`/`set_u32` target
+exists in it, while several `put` targets (`dram-base`, `nvram-proxy-data`,
+memory-map `TrustCache`) are absent, so `set` replaces an existing
+property (missing node/property raises `KeyError`) and `put` upserts.
+`resolve_placeholders()` handles bit-31 directive properties without a
+syscfg source (darwin-vm behavior): a sized directive (`syscfg/SrNm/0x20`,
+`macaddr/...,syscfg/WMac/6`) becomes that many zero bytes with the flag
+cleared, an unsized directive (`syscfg/Coor`) is deleted. Nodes' existing
+sequential `AAPL,phandle` values (1..139) are preserved as ordinary
+properties; no phandles are invented for new nodes (legacy-writer behavior).
+
+`nvram.empty_bank()` builds CHRP partitions per XNU's IONVRAM contract
+(its proxy walk requires a sane common partition): Apple header partition
+(sig `0x5a`, generation 1, adler32), common partition (sig `0x70`,
+`2common` for `chrp-v2`) ending at `common_end`, then a free partition
+(sig `0x7f`) to `bank_size`; header checksums are folded sums as in
+`chrp_checksum`. `common_end` is interpreted as the common area's end
+offset; with empty (zero) common content the exact boundary is inert.
+
+Validation: `serialize(parse(real blob))` is byte-identical (61,212 B);
+`malum_pack.py` now runs end-to-end in the Distrobox and packs
+`kernel_2712_macos27.img` (77.96 MiB) — with a dummy *empty* TrustCache,
+so this proves the pack mechanism only, not a bootable image. Patched DT
+spot-checked (103 nodes, 54 MHz root clock, dram/nvram props, `disp0`
+added, cpu4+ dropped, `ARM,gicv2`). Synthetic regression tests in
+`tests/test_appledt.py` (7 tests, no Apple bytes committed).
 
 ## Still open
 
-- Section 5 pack (needs section 2 plus TrustCache/ramdisk inputs from the
-  rootfs fetch groups), section 6 blank-SD installer (does not exist; card
-  stays untouched).
-- TRACE questions Q1 (upstream `MALUM_PROBES_DIR`), Q4 (TrustCache set),
-  Q5 (256 GB SD layout), Q6 (UART capture) remain open. Q2/Q3 are answered
-  above.
+- Section 5 pack with real inputs (TrustCache set and ramdisk from the
+  rootfs fetch groups; the end-to-end pack above used a dummy empty
+  TrustCache), section 6 blank-SD installer (does not exist; card stays
+  untouched).
+- TRACE question Q1 (upstream `MALUM_PROBES_DIR` contents) is now moot for
+  import purposes (in-repo reconstruction), though upstream's exact
+  `resolve_placeholders`/`nvram` semantics remain unverifiable. Q4
+  (TrustCache set), Q5 (256 GB SD layout), Q6 (UART capture) remain open.
+  Q2/Q3 are answered above.
 
 All downloaded/built artifacts live under gitignored `build/`; the working
 tree is otherwise clean.
