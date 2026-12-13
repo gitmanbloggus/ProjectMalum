@@ -166,7 +166,11 @@ working tree's `build/work/`):
   trustcaches list (now added). Without it AMFI rejects
   `/usr/lib/libSystem.B.dylib` (its CDHashes are only in that module).
   The QEMU external TrustCache is a 2-module container (merged v2 modules
-  for kernel/OS/SystemOS/AppOS plus the ramdisk v1 module).
+  for kernel/OS/SystemOS/AppOS plus the ramdisk v1 module), emitted by
+  `malum-xlate/build_trustcache.py`. XNU loads only module indices 0 and
+  1, so `trustcache.build_external_tc` merges all v2 inputs into module 0
+  and combines all v1 inputs into module 1; a naive one-module-per-file
+  container silently loses the ramdisk v1 hashes to the index>=2 skip.
 - The script now uses the shim-injected `vma2_arm64_e.img` (plain
   translated image faults on EL0 PAC in launchd; with the shim,
   `[EL1-(e) TIER1]` rewrites run), passes `-nic none` (no
@@ -188,8 +192,11 @@ carries the boot-ramdmg extents for the 356 MiB Restore RAMDisk.
 - Section 6 blank-SD installer (does not exist; card stays untouched): the
   OS/SystemOS/AppOS raw APFS images are fetched, but the documented
   EFI/Base/OS/Cryptex/Data layout commands (TRACE Q5) are still unwritten.
-- A standalone repo tool to emit the wrapped multi-module TrustCache
-  container (currently assembled ad hoc for the QEMU run).
+- The QEMU run stalls at launchd's `enable_usb` checkpoint (blocking
+  "standardRestore" USB wait with no USB host device present), and
+  `kernelmanagerd` dies entering its sandbox (temporary directory EIO)
+  on the read-only ramdisk root; both are post-launchd Restore-mode
+  behavior to investigate, not kernel bring-up blockers.
 - TRACE question Q1 (upstream `MALUM_PROBES_DIR` contents) is now moot for
   import purposes (in-repo reconstruction), though upstream's exact
   `resolve_placeholders`/`nvram` semantics remain unverifiable. Q4

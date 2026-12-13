@@ -49,15 +49,19 @@ class TestTrustcache(unittest.TestCase):
         self.assertEqual(got, [h1, h2, h3, b"\x44" * 20])
         self.assertEqual(mod[24 + 22:24 + 24], b"\x00\x00")
 
-    def test_mixed_v1_v2_packs_raw_modules(self) -> None:
-        v2 = _tcv2([_entry(b"\x11" * 20)])
+    def test_mixed_v1_v2_packs_two_modules(self) -> None:
+        # XNU loads only module indices 0 and 1: v2 inputs merge into module 0
+        # and v1 inputs combine into module 1, however many files are given.
+        v2a = _tcv2([_entry(b"\x11" * 20)])
+        v2b = _tcv2([_entry(b"\x33" * 20)])
         v1 = struct.pack("<I", 1) + bytes(16) + struct.pack("<I", 1) + b"\x22" * 20 + b"\x00\x00"
-        blob = trustcache.build_external_tc([v2, v1])
+        blob = trustcache.build_external_tc([v2a, v1, v2b], [b"\x44" * 20])
         count, off0, off1 = struct.unpack_from("<III", blob, 0)
         self.assertEqual(count, 2)
         self.assertEqual(off0 % 16, 0)
         self.assertEqual(off1 % 16, 0)
-        self.assertEqual(blob[off0:off0 + len(v2)], v2)
+        merged = blob[off0:off1].rstrip(b"\x00")
+        self.assertEqual(struct.unpack_from("<I", merged, 20)[0], 3)
         self.assertEqual(blob[off1:off1 + len(v1)], v1)
 
     def test_unwrap_im4p_and_raw_passthrough(self) -> None:
@@ -71,7 +75,7 @@ class TestTrustcache(unittest.TestCase):
             trustcache.build_external_tc([v2], [b"short"])
         v1 = struct.pack("<I", 1) + bytes(16) + struct.pack("<I", 0)
         with self.assertRaises(ValueError):
-            trustcache.build_external_tc([v2, v1], [b"\x44" * 20])
+            trustcache.build_external_tc([v1], [b"\x44" * 20])
 
 
 if __name__ == "__main__":

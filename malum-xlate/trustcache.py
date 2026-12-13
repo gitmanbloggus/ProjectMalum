@@ -70,22 +70,48 @@ def merge_tc_v2(modules: list[bytes], extra_cdhashes: list[bytes] = ()) -> bytes
     return struct.pack("<I", 2) + base_uuid + struct.pack("<I", len(entries)) + b"".join(entries)
 
 
+def merge_tc_v1(modules: list[bytes]) -> bytes:
+    """Merge TCv1 modules (24-byte header, 22-byte entries) into one module."""
+    if not modules:
+        raise ValueError("merge_tc_v1 requires at least one TCv1 module")
+    entries: list[bytes] = []
+    for module in modules:
+        if len(module) < 24 or struct.unpack_from("<I", module, 0)[0] != 1:
+            raise ValueError("not a TCv1 module")
+        count = struct.unpack_from("<I", module, 20)[0]
+        body = module[24:]
+        if len(body) != count * 22:
+            raise ValueError(f"unexpected TCv1 size {len(module)} for {count} entries")
+        entries.extend(body[i * 22:(i + 1) * 22] for i in range(count))
+    return struct.pack("<I", 1) + modules[0][4:20] + struct.pack("<I", len(entries)) + b"".join(entries)
+
+
 def build_external_tc(modules: list[bytes], extra_cdhashes: list[bytes] = ()) -> bytes:
-    """Build the wrapped external TrustCache container from raw/IM4P modules."""
+    """Build the wrapped external TrustCache container from raw/IM4P modules.
+
+    XNU loads only module indices 0 and 1 (higher indices are skipped as
+    engineering trustcaches), so the container holds at most two modules:
+    all v2 inputs merged into module 0, all v1 inputs combined into module 1.
+    """
     if not modules:
         raise ValueError("no trustcache modules given")
     unwrapped = [unwrap_im4p(m) for m in modules]
-    if all(is_tc_v2(m) for m in unwrapped):
-        body = merge_tc_v2(unwrapped, extra_cdhashes)
-        return struct.pack("<II", 1, 8) + body
-    if extra_cdhashes:
-        raise ValueError("extra CDHashes require all-v2 trustcache modules")
-    header_size = 4 + 4 * len(unwrapped)
+    v2 = [m for m in unwrapped if is_tc_v2(m)]
+    v1 = [m for m in unwrapped if not is_tc_v2(m)]
+    if extra_cdhashes and not v2:
+        raise ValueError("extra CDHashes require at least one TCv2 module")
+    final: list[bytes] = []
+    if v2:
+        final.append(merge_tc_v2(v2, extra_cdhashes))
+    if v1:
+        final.append(merge_tc_v1(v1))
+    if len(final) == 1 and v2 and not v1:
+        return struct.pack("<II", 1, 8) + final[0]
+    header_size = 4 + 4 * len(final)
     offsets: list[int] = []
     blob = bytearray()
-    for module in unwrapped:
-        padded = (-(header_size + len(blob))) % 16
-        blob += bytes(padded)
+    for module in final:
+        blob += bytes((-(header_size + len(blob))) % 16)
         offsets.append(header_size + len(blob))
         blob += module
-    return struct.pack(f"<I{len(offsets)}I", len(offsets), *offsets) + bytes(blob)
+    return struct.pack(f"<I{len(final)}I", len(final), *offsets) + bytes(blob)
