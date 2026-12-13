@@ -189,9 +189,13 @@ carries the boot-ramdmg extents for the 356 MiB Restore RAMDisk.
 
 ## Still open
 
-- Section 6 blank-SD installer (does not exist; card stays untouched): the
-  OS/SystemOS/AppOS raw APFS images are fetched, but the documented
-  EFI/Base/OS/Cryptex/Data layout commands (TRACE Q5) are still unwritten.
+- Section 6 blank-SD provisioning: `malum-bmc/host/pi5_provision_sd.py`
+  implements the documented layout (EFI 512 MiB / Base 3 GiB / OS 160 GiB /
+  Cryptex 8 GiB / Data remainder) as a dry-run-first host tool with target
+  identity/mounted-device refusals, source size+APFS-magic validation, and
+  synthetic unit tests. Its `--execute` path has intentionally not been run
+  against any device; online APFS expansion/volume-group creation remains
+  the documented on-device `apfs_grow` step (TRACE Q5 layout answered).
 - The QEMU run stalls at launchd's `enable_usb` checkpoint (blocking
   "standardRestore" USB wait with no USB host device present), and
   `kernelmanagerd` dies entering its sandbox (temporary directory EIO)
