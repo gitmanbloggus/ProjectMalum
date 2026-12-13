@@ -187,6 +187,20 @@ modules, plus the ramdisk module via the multi-module container path)
 produces `kernel_2712_macos27_realTC.img`; with `--with-ramdisk` the DT
 carries the boot-ramdmg extents for the 356 MiB Restore RAMDisk.
 
+### PCIe OS-disk boot attempt
+
+`boot_vma2_pcie.py` (virtio-blk, GICv2) with a GPT-wrapped OS container
+image (`malum-xlate/wrap_apfs_gpt.py`, added here with tests — the guide's
+referenced wrapper did not exist in-tree) boots to `mount-complete volume
+Macintosh HD` (`disk1s1`). Two findings: the GPT entry must carry the APFS
+GUID with exact mixed-endian field encoding (`ef57347c-0000-aa11-aa11-…`
+bytes) or XNU never claims the partition as APFS media; and launchd
+ignition then fails looking up the Preboot volume (role `0x10`), which the
+raw OS container does not contain — creating Preboot/VM/Data and binding
+the volume group is the on-device `apfs_grow` provisioning step from
+guide milestone 11, not something to fake offline. The ramdisk boot above
+remains the deepest verified boot.
+
 ## Still open
 
 - Section 6 blank-SD provisioning: `malum-bmc/host/pi5_provision_sd.py`
