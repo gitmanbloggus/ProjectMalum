@@ -62,7 +62,17 @@ def main():
     ap.add_argument("--random-seed", default=None,
                     help="512 hex chars fixing the DT random-seed property; for reproducible/"
                          "test builds only (default: fresh os.urandom(256) per image)")
+    ap.add_argument("--preboot-uuid", default=None,
+                    help="ASCII volume-group UUID written to DT chosen/apfs-preboot-uuid; "
+                         "ignition reads this as its preboot group directory name")
     args = ap.parse_args()
+
+    if args.preboot_uuid is not None:
+        u = args.preboot_uuid
+        parts = u.split("-")
+        if len(parts) != 5 or [len(x) for x in parts] != [8, 4, 4, 4, 12] or \
+                any(c not in "0123456789abcdefABCDEF" for x in parts for c in x):
+            raise SystemExit("ERROR: --preboot-uuid must be a UUID (8-4-4-4-12 hex), got %r" % u)
 
     if args.random_seed is None:
         dt_random_seed = os.urandom(256)
@@ -203,6 +213,8 @@ def main():
         dt.put("/device-tree/chosen", "boot-ramdmg-size", struct.pack("<Q", rd_sz))
         dt.put("/device-tree/chosen", "boot-ramdmg-extents", struct.pack("<QQ", RD_PA, rd_sz))
         dt.put("/device-tree/chosen", "apfs-preboot-uuid", b"D10C5F4D-49C2-499F-96A2-16C7463AC473\x00")
+    elif args.preboot_uuid:
+        dt.put("/device-tree/chosen", "apfs-preboot-uuid", args.preboot_uuid.encode() + b"\x00")
 
     # 4 Cortex-A76 cores (vmpidr_el2 virtualizes MPIDR=0..3 so cpuN/reg stays 0..3!)
     for i in range(4, 32):

@@ -881,3 +881,35 @@ Findings:
   (`kernel_2712_su_apfs.img`, sha `d5c8d511...`) together with grow_tool_v2,
   and staged for the next hardware session: run `vgadd` on the OS container,
   then create the `<VolumeGroupUUID>` directory in the OS Preboot volume.
+
+### 2026-12-14: volume group bound; ignition needs DT apfs-preboot-uuid
+
+In a BaseSystem SU boot (`kernel_2712_su_apfs.img`):
+
+- `apfs_grow getrole disk2s1 N` showed the role selector is **0-based** over the
+  container's volume list: 0 = Macintosh HD (role 0x1), 1 = VM (0x8),
+  2 = Preboot (0x10), 3 = Data (0x40).
+- `apfs_grow vgadd disk2s1 0 3` (AppleAPFSUserClient selector 41) never printed
+  its result line — it blocks in kernel space after `spaceman_metazone_init`
+  (killed/interrupted at 400 s and again at 900 s). However the transaction
+  committed: the container checkpoint advanced (xid 920 -> 922), a subsequent
+  Data mount logged `nx_volume_group_update:795` and `Destitch all firmlinks`
+  (previously `Volume Data is not in a volume group`), and `ioreg -r -c
+  AppleAPFSContainer -l` showed **both** Macintosh HD and Data with
+  `VolGroupUUID = 5BCAC442-F60A-476A-9EA2-B4C6CC541280` (the Data volume's
+  UUID). So the bind worked even though the userclient call did not return.
+- Created `/System/Volumes/Preboot/5BCAC442-F60A-476A-9EA2-B4C6CC541280/` in
+  the OS Preboot volume (the existing `Cryptexes/` stopgap stayed).
+
+The next OS boot still logged `preboot: failed to open preboot group
+directory: 2`, and the ignition config dump showed `volume group uuid   :`
+**empty**. Cross-checking QEMU RAMDisk boot logs (where the DT sets
+`apfs-preboot-uuid`) showed ignition printing that exact property as its
+"volume group uuid", so the field is sourced from DT
+`/device-tree/chosen/apfs-preboot-uuid` — not from APFS.
+
+`malum_pack.py` gained `--preboot-uuid` (UUID-format validated) writing that
+property for non-ramdisk boots. OS kernel `kernel_2712_os_pb.img`
+(sha `35011274...`) was packed with
+`--preboot-uuid 5BCAC442-F60A-476A-9EA2-B4C6CC541280` and installed for the
+next boot.

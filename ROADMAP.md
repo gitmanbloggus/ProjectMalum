@@ -139,7 +139,12 @@ bound, so there is no `/System/Volumes/Preboot/<VolumeGroupUUID>` directory.
 Upstream's `malum-xlate/apfs_grow.c` implements the bind (`vgadd`, selector 41)
 and is built/signed for the next BaseSystem SU session.
 
-Still to do: bind System+Data, create the Preboot group directory, let
+Progress: System+Data are bound (`VolGroupUUID = 5BCAC442-...`, confirmed in
+`ioreg`) and `<OS Preboot>/5BCAC442-...` exists. Ignition still reported the
+preboot group directory missing because its config field `volume group uuid`
+came from DT `/chosen/apfs-preboot-uuid`, which was zero; `malum_pack.py` now
+has `--preboot-uuid` and the next OS boot carries the group UUID there.
+Still to do: verify ignition passes the group directory, then let
 `mount-phase-1` mount Data and stitch the firmlinks.
 
 **Acceptance:** boot task `mount-phase-1` exits 0; `/System/Volumes/Data` is
