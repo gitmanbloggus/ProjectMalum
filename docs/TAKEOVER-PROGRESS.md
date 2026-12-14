@@ -1085,3 +1085,37 @@ Fix on hardware (BaseSystem SU):
 - Hardware role 0x200 is rejected by `newfs_apfs` on this plain container
   (`Volume role 0x200 is not supported in container`); the Big Sur archive
   notes iSC Hardware absence is tolerated.
+
+### 2026-12-14: iSC xART works; boot reaches mount-phase-2 and Data mount
+
+Next OS boot (`pb7` with the p5 iSC container): `mount-phase-1` now mounts
+`xART` (`/dev/disk1s2` -> `/System/Volumes/xarts`) and `iSCPreboot`
+(`/dev/disk1s1` -> `/System/Volumes/iSCPreboot`), reports missing iSC
+Hardware (role 4 / 0x200) as tolerated, then completes. launchd proceeds
+through `mount-phase-2`, mounts `Data` (`disk4s4`, role 0x40) from the
+volume group, runs `enable-swap` (`swap enabled`), `init-with-data-volume`,
+and starts `MobileAssetEarlyBootTask`.
+
+That boot task spawns `/usr/libexec/cc_fips_test`, which runs the userspace
+corecrypto FIPS POST. All 19 algorithm tests pass, but
+`fipspost_post_integrity` fails:
+
+```
+FIPSPOST_USER: MAC generated: 39DF...
+FIPSPOST_USER:   In variable: 115F...
+FIPS_POST failed!
+cc_fips_test[10] exited -- no exit reason available -- (exit status -2074)
+panic: userspace panic: boot task failure
+```
+
+Cause: the Pure-EL1 shim rewrites arm64e instructions in place in the
+userspace `libcorecrypto` pages (same reason the kernelcore corecrypto FIPS
+HMAC check is patched in `malum_xlate.py`), so the module's code hash no
+longer matches its Apple-signed integrity HMAC. `cc_fips_test` supports
+`fips_mode` boot-arg flags (passed through to `fipspost_post`); bit `0x40`
+is `--nointegrity` (skips only the HMAC check while still running the 19
+algorithm self-tests). Added `fips_mode=64` to the kernel boot-args,
+packed `kernel_2712_os_pb8.img` (`45657b45...`) and staged it. This is a
+bring-up workaround; removal criterion is running corecrypto pages
+unmodified during POST (FIPS exclusion/promotion) or patching the
+userland code hash alongside the kernel one.
