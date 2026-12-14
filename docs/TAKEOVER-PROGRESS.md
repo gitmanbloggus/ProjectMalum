@@ -600,3 +600,23 @@ hybrid/PCIe QEMU boots.
 
 All downloaded/built artifacts live under gitignored `build/`; the working
 tree is otherwise clean.
+
+### Final experiments of 2026-12-13 (after midnight push)
+
+- `chflags 0` / `chflags -R 0` on the OS root's `System/Volumes` (SIP is
+  off in-kernel via patch 3j) does clear the flag there
+  (`ls -lOd` shows `-`), and the `Preboot` symlink was converted back to a
+  real empty directory with no flags. The next OS boot nevertheless
+  reports `preboot: failed to mount preboot: 13` again, i.e. the EPERM is
+  not decided by the immediate target's flag alone (the parent `/System`
+  remains `restricted`, and the check appears to consult the ancestor
+  chain/inherited state rather than the mount point's own flags).
+- With `Preboot` as a symlink to the root-FS Cryptex copy, ignition
+  instead logs `failed to open preboot mount point: 0` and advances to
+  `cryptex1 sniff`, where it blocks. So the symlink changes which failure
+  fires but the Cryptex still is not usable, because nothing is mounted.
+- Conclusion carried forward: the mount must be performed by a context
+  the restriction allows. Cheapest next diagnostics remain (a) kdp stack
+  of the hung launchd, (b) kernel-side `vfs_mount` from the pi5 kext
+  after APFS loads, or (c) patching the kernel's restricted-mount check
+  (the site is not yet identified).
