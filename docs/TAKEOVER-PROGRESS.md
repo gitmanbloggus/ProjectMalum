@@ -297,27 +297,34 @@ Two remaining blockers, both now precisely characterised:
    - host `libfsapfs` opens unsealed images fine (verified by mounting the
      OS image and listing it) but cannot list the sealed cryptex.
    Next experiments, in order of cost:
-   a. `asr`-restore the cryptex **image file** inside the guest. asr can
-      read images directly and is the component Apple uses to restore
-      sealed install media. Plan: put `141-12293-176.raw` (2.7 GB) plus
-      `grow_tool` on the HFS+ carrier partition 5 (Linux HFS+ **write**
-      is verified working on the Pi 4B: mount, write, unmount OK; the
-      guest mounts the same volume read-only and `mount_hfs` works there),
-      then in BaseSystem SU: `mount_hfs /dev/disk0s5 /Volumes`;
-      `newfs_apfs -A -v CRYPTEX /dev/rdiskN` (spare volume in the OS
-      container); `mount_apfs /dev/diskNs5 /Volumes/cx`;
-      `asr restore --source /Volumes/141-12293-176.raw --target /Volumes/cx
-      --erase --noverify`; then mount Preboot and
-      `cp -R /Volumes/cx/. /Volumes/<preboot>/Cryptexes/OS/`.
-      If asr rejects a raw image, convert it with `hdiutil convert` in
-      the guest (hdiutil presence in BaseSystem is unconfirmed) or place
-      a UDIF copy on the carrier.
-   b. Re-examine the ignition preboot EACCES in the same session, since
-      with Cryptex content present ignition may behave differently. Useful
-      clue for that investigation: in a **BaseSystem** SU boot the system
-      itself mounts its own Preboot at `/System/Volumes/Preboot`
-      (`df` showed `disk2s3` there), so mounting at that path is possible
-      in that environment; only the OS-root ignition call fails.
+   a. **RESULT: asr route not needed but auth route also fails.** The IPSW
+      does ship a vma2 cryptex ticket —
+      `Firmware/Manifests/restore/cryptex1/macOS Customer/
+      apticket.vma2macosap.im4m` (3472 B) — and
+      `Firmware/141-12293-176.dmg.aea.root_hash` (229 B, IM4P type `cssy`).
+      Mounting with both
+      (`mount_apfs -P root_hash.im4p -M apticket.im4m /dev/disk0s4 ...`)
+      still returns EFTYPE 79, so the seal check rejects it independently
+      of those blobs.
+   b. **RESULT: BaseSystem dyld stopgap is blocked by the same wall.**
+      BaseSystem's `System/Library/dyld/dyld_shared_cache_arm64e*` and
+      `usr/lib` were copied into `Preboot/Cryptexes/OS` (1.4 GiB landed),
+      but the OS root still panics with `Library not loaded:
+      /usr/lib/libSystem.B.dylib (no such file, no dyld cache)` because
+      `/System/Volumes/Preboot` is empty at that point — the Cryptex lives
+      inside the very volume whose mount is denied.
+   c. Therefore the **ignition preboot EACCES is the single gate** and must
+      be solved first. Cheap experiments for it:
+      - In BaseSystem SU, `mount_apfs /dev/disk<OS>s3
+        /System/Volumes/Preboot` (mounting at the *exact* path ignition
+        uses, rather than `/Volumes`) and compare the result with
+        `/Volumes`.
+      - `strings` on BaseSystem's `libignition` in-guest for the mount
+        flags/device string it passes (e.g. MNT_RDONLY/MNT_NOBROWSE, or a
+        `fspec` prefix), to reproduce ignition's call exactly.
+      - Try the same mount as a non-pid-1 process after `launchctl` has
+        set up the environment, and with the volume already mounted once
+        (does a second mount return EACCES or EALREADY?).
 
 Status at end of 2026-12-13: Pi 5 is at the BaseSystem single-user
 prompt (stable, watchdog disabled in SU); OS Preboot is mounted at
