@@ -739,3 +739,39 @@ reaches mountroot.
    `cryptex1 sniff`.
 5. If ignition still fails, the mount-policy patch can be excluded as the
    cause and the next probe is a gdb/kdp session on the OS boot.
+
+### 2026-12-14: cryptex user-mount is refused even when pristine
+
+Two hardware facts from the live BaseSystem SU shell:
+
+1. The earlier `fsck_apfs` confusion was real damage, now fixed: an earlier
+   `newfs_apfs ... /dev/rdisk3` had created `Preboot` and `VM` volumes
+   **inside the 8 GiB cryptex partition** (p4), because the synthesized
+   disk number at that moment was not the OS container. p4's container
+   reported `NXSB` with 706,560 blocks but held three volumes
+   (`FizzB26B131.arm64eSystemCryptex`, `Preboot`, `VM`). The partition was
+   rewritten from the pristine `141-12293-176.raw`
+   (`sha256 51af8c0b45364da2c0156bf552645ebbb453672f75686263c087c337bee299f9`,
+   690 x 4 MiB) and verified byte-identical by reading it back.
+   The OS container on p3 was separately verified intact:
+   `Macintosh HD` / `VM` / `Preboot` / `Data`, 41,943,040 blocks.
+
+2. **With the pristine container the hardware mount still fails**:
+   `mount_apfs -o ro /dev/{r,}disk0s4 /Volumes/cx` ->
+   `apfs_vfsop_mount:2754: unable to mount from /dev/disk0s4: 79`
+   (EFTYPE), with no `nx_mount` line at all, and identically with
+   `-P root_hash -M apticket`, `-o rdonly`, `-o ro,nobrowse`.
+   `fsck_apfs -n /dev/rdisk0s4` reads the same container fine and reports
+   the sealed volume OK, so the device and container are good.
+   Meanwhile the *same* pristine image mounts read-only as **root** in
+   QEMU (`boot_vma2_pcie.py`, `rd=disk1s1`). Conclusion: on this build the
+   read-only mount of the sealed cryptex works only through the mountroot
+   path, not through `apfs_vfsop_mount`, so `mount_apfs` cannot be used to
+   install the real cryptex. Installing it would need the mountroot path
+   or the real cryptexd/Cryptex1 validation flow.
+
+Consequence for the boot: the Preboot volume (p3s3) already contains the
+BaseSystem-derived `Cryptexes/OS` stopgap, so the mount-policy patch can
+be tested without the real cryptex. Next step is to boot the OS kernel
+with `_hook_mount_check_mount` patched and see whether ignition now mounts
+Preboot and advances past `cryptex1 sniff`.
