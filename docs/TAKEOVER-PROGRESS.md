@@ -252,8 +252,54 @@ create Preboot/VM/Data with `newfs_apfs -A -v <name> -R <role> rdisk<N>`,
 populate Cryptexes/OS from the SystemOS image, bind the volume group,
 then restore `kernel_2712_os.img` as the boot kernel.
 
+### Provisioning achieved on hardware (2026-12-13, late session)
+
+`grow_tool` (arm64e, `APFSContainerResize` via `dynamic_lookup`, ad-hoc
+signed with `ld64.lld -adhoc_codesign`, CDHash `9cf8549f…` injected into
+TrustCache module 0 by `malum_pack.py --extra-bins`) runs on the Pi 5.
+Delivery that works: write the binary raw at offset 0 of partition 5 on
+the Pi 4B, then in-guest
+`dd if=/dev/rdisk0s5 of=/Volumes/grow_tool bs=512 count=98` (the 16 pad
+bytes are harmless). AMFI only kills it when unsigned ("Killed: 9").
+
+Provisioned with it, verified from host `fsapfsinfo`/checkpoint scan:
+
+- Base container: resized 1.72 -> 3.00 GiB (451584 -> 786432 blocks,
+  `rc=0`); VM (role 0x8) and Preboot (role 0x10) created; newest
+  checkpoint xid 99 lists 3 volumes. Block 0 can be a stale checkpoint -
+  scan the descriptor area at `chkpt_desc_base_addr` for the newest NXSB.
+- OS container: resized 13.3 -> 160 GiB (41,943,040 blocks); volumes
+  `disk3s1` Macintosh HD, `disk3s2` VM, `disk3s3` Preboot, `disk3s4` Data
+  (`newfs_apfs -A -v <name> -R <role> rdiskN`; options must precede the
+  device; re-running reports "role already exists" (errno 17), which is
+  how the existing ones were confirmed).
+
+Two remaining blockers, both now precisely characterised:
+
+1. **OS-root boot fails ignition's Preboot mount with errno 13 (EACCES)**
+   at `/System/Volumes/Preboot`, with *no* APFS kernel log at all — so it
+   is denied above APFS. A userspace `mount_apfs /dev/disk3s3 /Volumes`
+   from SU succeeds (`mount-complete volume Preboot`), and in a BaseSystem
+   SU boot the system itself mounts its own Preboot at
+   `/System/Volumes/Preboot` fine. So the denial is specific to ignition's
+   call on the OS root (possibly the sealed-root mount point or MACF).
+2. **OS root needs the Cryptex**: OS-root single-user panics in launchd
+   with `Library not loaded: /usr/lib/libSystem.B.dylib (no such file, no
+   dyld cache)`. On 26B131 that library only exists in
+   `Cryptex1,SystemOS`, which must be populated into
+   `Preboot/Cryptexes/OS`. Mounting the decrypted SystemOS image directly
+   from the guest fails with errno 79 (EFTYPE,
+   `unable to mount from /dev/disk0s4: 79`) because it is a *sealed
+   cryptex*: it needs `mount_apfs -P <im4p> -M <im4m>` authentication.
+   Host `fsapfsmount` also refuses that image. Next step is solving
+   cryptex extraction (authenticated mount with the IPSW's im4p/im4m, or
+   unsealing/extracting on the host), then copying the 84
+   `dyld_shared_cache_arm64e*` files, `QuartzCore/default.metallib` and
+   `usr/` into `Preboot/Cryptexes/OS` (guide milestone 11).
+
 Status at end of 2026-12-13: Pi 5 is at the BaseSystem single-user
-prompt (stable, watchdog disabled in SU). UART wiring Pi4B<->Pi5 GPIO
+prompt (stable, watchdog disabled in SU); OS Preboot is mounted at
+`/Volumes` with an empty `Cryptexes/OS` created. UART wiring Pi4B<->Pi5 GPIO
 header verified end-to-end (115200, Pi 4B `ttyAMA0` via `enable_uart=1` +
 `dtoverlay=miniuart-bt`, serial-getty disabled; Pi 5 default routes
 UART10/AMA10 to GPIO, `enable_uart=1` remaps UART0 there for macOS).
