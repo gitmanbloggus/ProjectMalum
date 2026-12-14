@@ -947,3 +947,14 @@ Instead, XNU's property-name literal used by IOFindBSDRoot for
 and roots via `rd=disk0s3` as before, while userspace ignition still reads the
 intact DT `/chosen/boot-uuid` (the volume-group UUID). Repacked
 `kernel_2712_os_pb4.img` (sha `721c4068...`) and staged.
+
+Follow-up (`pb4`/`pb5`): pb4 renamed the kernel literal so XNU ignored
+`/chosen/boot-uuid`; XNU rooted via `rd=disk0s3` again but ignition still
+printed an empty `volume group uuid`. That shows ignition reads the
+**IOResources `boot-uuid` value** published by XNU in the boot-uuid branch
+(`IOService::publishResource("boot-uuid", uuidString)`), not the DT itself.
+So pb5 keeps the original literal (the publish runs) and replaces the
+`cbz x0, #4028` at `0xfffffe000a7bb3f8` with `b 0xa7bb460` (the cleanup label
+that leaves `matching` and `mediaProperty` NULL): the resource is published
+for ignition, and XNU falls back to `rd=disk0s3` instead of the timed-out
+resource match. `kernel_2712_os_pb5.img` (sha `d46b3e1c...`) staged.

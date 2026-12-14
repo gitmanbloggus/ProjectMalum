@@ -301,17 +301,17 @@ def one_time_patches(kc: bytearray) -> None:
     wr32(kc, VA_HOOK_MOUNT, 0x52800000)      # mov w0, #0
     wr32(kc, VA_HOOK_MOUNT + 4, 0xD65F03C0)  # ret
 
-    # Root selection: when /chosen/boot-uuid is present XNU roots via the
-    # boot-uuid-media IOResources match, which is never satisfied on this port
-    # (the IOBSD resource is absent at IOFindBSDRoot time; the wait times out).
-    # Ignition still needs /chosen/boot-uuid (it reads it as its volume-group
-    # UUID), so rename only the kernel's property-name literal: XNU ignores the
-    # property and roots via rd=..., while userspace reads the DT value intact.
-    VA_BOOT_UUID_LIT = 0xFFFFFE00070D610E
-    lit_off = off(VA_BOOT_UUID_LIT)
-    if bytes(kc[lit_off:lit_off + 10]) != b"boot-uuid\x00":
-        raise RuntimeError(f"unexpected boot-uuid literal at {VA_BOOT_UUID_LIT:#x}")
-    kc[lit_off:lit_off + 10] = b"boot-uuix\x00"
+    # /chosen/boot-uuid: XNU logs it and publishes the "boot-uuid" IOResources
+    # value (ignition reads that resource as its volume-group UUID), then roots
+    # via the boot-uuid-media resource match. That match never fires on this
+    # port (the IOBSD resource is absent => 60 s timeout => recovery reboot),
+    # so branch over the matching setup to the cleanup label that leaves both
+    # matching and mediaProperty NULL: the resource stays published and XNU
+    # roots via rd=... as before.
+    VA_BOOT_UUID_CBZ = 0xFFFFFE000A7BB3F8
+    if rd32(kc, VA_BOOT_UUID_CBZ) != 0xB4007DE0:  # cbz x0, #4028
+        raise RuntimeError(f"unexpected branch at {VA_BOOT_UUID_CBZ:#x}")
+    wr32(kc, VA_BOOT_UUID_CBZ, 0x1400001A)       # b 0xa7bb460 (zero matching+mediaProperty)
 
 
 def main() -> None:
