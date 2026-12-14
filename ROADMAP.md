@@ -176,11 +176,16 @@ exists (Track A).
 - **V3D 7.1.7 Metal engine** (`malum-metal`): 29 shaders, live 3D/2D/compute.
 - **AIR → NIR → V3D compiler** (`malum-air2v3d`): 33/33 SkyLight shaders.
 - **Native on-device Apple toolchain**, USB mass storage and FSKit mounts.
+- **RP1 USB 3.0 xHCI + HID:** both controllers online, hub enumeration logged
+  (`05e3:0608`, class 9, 4 downstream ports), and attached devices initialise
+  and are usable on plug-in (bench-owner report; downstream classes/stress not
+  yet captured).
 
 ### P0 — Interactive desktop & hardware I/O
 
-1. **Native RP1 USB 3.0 xHCI keyboard/mouse HID** — drive `WindowServer` input
-   with no UART intervention.
+1. **RP1 USB peripheral coverage** — controllers, hub enumeration and
+   plug-in use are already observed; capture per-class evidence (HID input
+   driving `WindowServer`, storage, nested hubs) and sustained stress.
 2. **Zero-copy HDMI double-buffered VSync scanout** — wire `presentDrawable:`
    to TFU + mailbox page flip at 60 Hz.
 3. **Real wall-clock time** — `PCF85063` RTC + NTP once `en0` is online.
