@@ -285,6 +285,22 @@ def one_time_patches(kc: bytearray) -> None:
     wr32(kc, VA_SECURE_ROOT, 0x52800000)      # mov w0, #0
     wr32(kc, VA_SECURE_ROOT + 4, 0xD65F03C0)  # ret
 
+    # Allow mount(2) under protected system paths. libignition (pid 1) mounts
+    # /System/Volumes/Preboot before the rest of the boot; the sandbox "System
+    # Policy" file-mount rule (op 23) denies it with EPERM, so ignition logs
+    # "preboot: failed to mount preboot: 13" and never gets a usable Cryptex.
+    # _hook_mount_check_mount is the single MACF entry point for mount checks;
+    # return "allowed". Scoped to mount checks only (open/exec/etc. still
+    # evaluated). Removal criterion: once the SSV/ASP trust chain and
+    # platform-binary mount entitlements are implemented on this port.
+    VA_HOOK_MOUNT = 0xFFFFFE00099DEEF8
+    if (rd32(kc, VA_HOOK_MOUNT), rd32(kc, VA_HOOK_MOUNT + 4)) != (0xD503245F, 0xD503237F):
+        raise RuntimeError(f"unexpected _hook_mount_check_mount prologue at {VA_HOOK_MOUNT:#x}")
+    if rd32(kc, 0xFFFFFE00099DF020) != 0x528002E8:  # mov w8, #23 (file-mount op id)
+        raise RuntimeError("unexpected file-mount op id in _hook_mount_check_mount")
+    wr32(kc, VA_HOOK_MOUNT, 0x52800000)      # mov w0, #0
+    wr32(kc, VA_HOOK_MOUNT + 4, 0xD65F03C0)  # ret
+
 
 def main() -> None:
     work_default = Path(os.environ.get("MALUM_WORK_DIR", "build/work"))

@@ -620,3 +620,74 @@ tree is otherwise clean.
   of the hung launchd, (b) kernel-side `vfs_mount` from the pi5 kext
   after APFS loads, or (c) patching the kernel's restricted-mount check
   (the site is not yet identified).
+
+### 2026-12-14 (night): mount-policy root cause found in QEMU and patched
+
+Work done while the board was off, entirely in QEMU plus host-side image
+inspection.
+
+**1. The path-dependent mount denial has a name.** Booting the QEMU
+Restore RAMDisk to single-user and mounting a tmpfs at a normal path vs.
+under `/System` reproduces the failure without any hardware:
+
+```
+mount_tmpfs -s 8m tmpfs /mnt1            -> succeeds
+mount_tmpfs -s 8m tmpfs /System/Library  -> System Policy: mount_tmpfs(9) deny(1) file-mount /System/Library
+mount_tmpfs -s 8m tmpfs /private         -> System Policy: mount_tmpfs(11) deny(1) file-mount /private
+```
+
+So the shell-level EPERM is the sandbox/AppleSystemPolicy `file-mount`
+rule, evaluated by `sb_evaluate_internal` with op id 23. A gdb session on
+the QEMU stub (break on `_sb_event`, which prints the denial) gives the
+exact entry point:
+
+- `_hook_mount_check_mount` at `0xfffffe00099deef8` is the single MACF
+  hook for `mount(2)` checks; it builds the eval args, sets `w8 = 23`
+  (`file-mount`) and calls `_sb_evaluate_internal`, returning its verdict.
+- `one_time_patches()` in `malum-xlate/inject_el1_shim.py` now replaces
+  its prologue with `mov w0, #0; ret` after byte-verifying both the
+  prologue (`bti c; pacibsp`) and the `mov w8, #23` op-id site.
+- Verified in QEMU: after the patch the same `mount_tmpfs` at
+  `/System/Library` succeeds and no `System Policy: ... deny` line is
+  printed. `./scripts/check.sh` passes.
+
+Note: ignition's own failure is **silent** (no `System Policy:` line in
+any OS-boot serial log), unlike the shell case, so the patch is the
+leading candidate rather than a proven fix for ignition. It is scoped to
+mount checks (open/exec/ioctl policy still applies); removal criterion is
+implementing the SSV/ASP trust chain and platform-binary mount
+entitlements.
+
+**2. QEMU harness pitfall (important).** The Restore-RAMDisk boot uses
+`vma2_qemu.dt`, which has no QEMU-wired `/arm-io/pcie` node, so
+`virtio-blk-pci` devices never probe — the only disks visible are the
+ramdisk (`disk0` = physical, `disk1` = its synthesized APFS container,
+`729088` blocks). Every earlier "QEMU provisioning" attempt therefore ran
+`newfs_apfs`/`grow_tool` against the **ramdisk** container (`91136`
+blocks), not the attached OS image; the binary delivered by
+`dd if=/dev/rdisk0` was APFS metadata, hence `cannot execute binary
+file`. Disks require the `boot_vma2_pcie.py` DT (GICv2 + PCIe wiring).
+
+**3. Sealed cryptex: host inspection and the real extraction route.**
+- 7-Zip 25.01 (`/usr/lib/7zip/7z` in Debian `7zip`) reads the sealed
+  `FizzB26B131.arm64eSystemCryptex` container and lists its tree
+  (6,768 files, 1,381 folders).
+- The files are decmpfs-compressed with **type 14** (new in this build)
+  and the payload in `com.apple.ResourceFork`; extracting on the host
+  yields zero-length data forks, so libfsapfs/7-Zip are not sufficient.
+- The correct route is in-guest: the XNU APFS + decmpfs stack reads them
+  transparently, so `mount_apfs -o ro` of the 8 GiB Cryptex partition
+  (if the sealed-check accepts read-only) plus `cp -R` gives the real
+  content. Earlier attempts never passed `-o ro`.
+- Prepared for the next hardware session: `kernel_2712_su_mp.img`
+  (BaseSystem SU + mount patch + `grow_tool_v2`), `kernel_2712_os_mp.img`
+  (OS boot + mount patch), and `build/work/pi5_cryptex_install.py`, which
+  probes `mount_apfs -o ro|rdonly|ro,nobrowse` on `/dev/disk0s4`, falls
+  back to `-P/-M` with the IPSW root hash + `apticket.vma2macosap.im4m`,
+  then (with `--copy`) installs the real cryptex into
+  `<OS Preboot>/Cryptexes/OS` via `OS.new` + atomic rename.
+
+Next session: install `kernel_2712_su_mp.img`, run
+`pi5_cryptex_install.py ... ` (probe), then `--copy`; install
+`kernel_2712_os_mp.img` and check whether ignition now mounts
+`/System/Volumes/Preboot` and advances past `cryptex1 sniff`.
