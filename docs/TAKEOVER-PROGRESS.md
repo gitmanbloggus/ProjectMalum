@@ -775,3 +775,37 @@ BaseSystem-derived `Cryptexes/OS` stopgap, so the mount-policy patch can
 be tested without the real cryptex. Next step is to boot the OS kernel
 with `_hook_mount_check_mount` patched and see whether ignition now mounts
 Preboot and advances past `cryptex1 sniff`.
+
+### 2026-12-14: OS boot with the mount-policy patch — root mount EIO
+
+The OS kernel with `_hook_mount_check_mount` patched
+(`kernel_2712_os_mp.img`) reached IOFindBSDRoot and then failed to mount
+the OS container:
+
+```
+BSD root: disk0s3
+apfs_vfsop_mountroot: apfs: mountroot called!
+disk3: I/O error.
+apfs_vfsop_mount:2650: unable to root from devvp (root_device): 5
+apfs_mountroot failed: 5
+... hfs_mountroot failed: 5 / cannot mount root, errno = 19
+```
+
+Checks done before drawing a conclusion:
+
+- Media is intact: GPT is correct (`p3` 160 GiB at LBA 7,342,080, `p4`
+  8 GiB at LBA 342,886,400); reading `p3` on the Pi 4B shows `NXSB` with
+  41,943,040 blocks, `p4` `NXSB` with 706,560.
+- Read-only SDHCI was *not* the difference: the driver logs `ro=` at
+  bring-up, and **every previously successful OS boot also shows
+  `ro=1`** (`pi5-os2.log`, `pi5-last.log`, `pi5-ks.log`), exactly like the
+  failing boot. The old working `kernel_2712_os.img` also carries no
+  `ravyn_sdhci_rw` boot-arg (checked on the card), so that theory is dead.
+- Working hypothesis: APFS needs to replay/clean a checkpoint after the
+  recent guest read-write mounts in BaseSystem single-user, and a
+  read-only mount cannot perform that write. A pack with
+  `ravyn_sdhci_rw=1` (`kernel_2712_os_mp_rw.img`, sha `33e8e13e`) is
+  installed on the card and not yet booted.
+- If the RW boot still fails, the next step is to inspect the exact APFS
+  read that fails (gdb on the QEMU PCIe harness, which can reproduce a
+  disk-root mount) rather than guessing.
