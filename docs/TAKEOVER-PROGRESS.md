@@ -446,6 +446,29 @@ Two remaining blockers, both now precisely characterised:
       (selector 41 via `apfs_grow`-style tooling), then retry; (b) if the
       EPERM persists, mount Preboot from kernel context before launchd
       starts, which sidesteps the ordering question entirely.
+
+      **Progress: EPERM bypassed, ignition advances past preboot.**
+      - Data volume populated from `/System/Library/Templates/Data`
+        (1.1 GiB, 19k inodes). Result: preboot mount still EPERM, so Data
+        content alone is not the trigger.
+      - The restricted path was then sidestepped: on the OS root the
+        directory `System/Volumes/Preboot` was renamed to `Preboot.orig`
+        and replaced with a **symlink to `/Volumes`** (the one target
+        proven mountable). `/Volumes` itself is not writable (mkdir there
+        returns EPERM), which is why the link points at the directory
+        rather than a subdirectory.
+      - Next OS boot no longer reports EPERM. Ignition now logs
+        `preboot: failed to open preboot mount point: 0` and **continues**
+        to `cryptex1 sniff: detecting cryptex1 directory`, where it hangs
+        (no panic, blank display). So the restricted-path denial is
+        bypassable and the blocker has moved one stage later: the Cryptex
+        directory is not present at the sniff point because nothing is
+        actually mounted at the target during boot.
+      Next: make the sniff target real — e.g. point the symlink at a
+      directory that holds the Cryptex content on the root filesystem
+      (a copy already exists under `System/Volumes/Preboot.orig/
+      Cryptexes/OS` from the earlier stopgap), or have Preboot genuinely
+      mounted there before the sniff.
       Note `/usr/lib/libignition*` is not present in BaseSystem
       (`ls /usr/lib | grep -i ignit` empty) — ignition appears to live
       inside launchd itself, so source-level flag inspection is not
