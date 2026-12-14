@@ -285,17 +285,39 @@ Two remaining blockers, both now precisely characterised:
    call on the OS root (possibly the sealed-root mount point or MACF).
 2. **OS root needs the Cryptex**: OS-root single-user panics in launchd
    with `Library not loaded: /usr/lib/libSystem.B.dylib (no such file, no
-   dyld cache)`. On 26B131 that library only exists in
-   `Cryptex1,SystemOS`, which must be populated into
-   `Preboot/Cryptexes/OS`. Mounting the decrypted SystemOS image directly
-   from the guest fails with errno 79 (EFTYPE,
-   `unable to mount from /dev/disk0s4: 79`) because it is a *sealed
-   cryptex*: it needs `mount_apfs -P <im4p> -M <im4m>` authentication.
-   Host `fsapfsmount` also refuses that image. Next step is solving
-   cryptex extraction (authenticated mount with the IPSW's im4p/im4m, or
-   unsealing/extracting on the host), then copying the 84
-   `dyld_shared_cache_arm64e*` files, `QuartzCore/default.metallib` and
-   `usr/` into `Preboot/Cryptexes/OS` (guide milestone 11).
+   dyld cache)`. Host inspection of the OS image confirms `usr/lib/
+   libSystem.B.dylib` and `System/Library/dyld/` simply do not exist; the
+   OS root carries only symlinks `System/Cryptexes/{OS,App,ExclaveOS,
+   Rosetta} -> ../../System/Volumes/Preboot/Cryptexes/...`. So
+   `Preboot/Cryptexes/OS` must be populated from `Cryptex1,SystemOS`.
+   That volume is sealed (`APFS_INCOMPAT_SEALED_VOLUME`) and:
+   - guest `mount_apfs /dev/disk0s4 ...` -> errno 79 EFTYPE
+     (`unable to mount from /dev/disk0s4: 79`), needs `-P im4p -M im4m`
+     authentication that we cannot produce (no Apple-signed manifest);
+   - host `libfsapfs` opens unsealed images fine (verified by mounting the
+     OS image and listing it) but cannot list the sealed cryptex.
+   Next experiments, in order of cost:
+   a. `asr`-restore the cryptex **image file** inside the guest. asr can
+      read images directly and is the component Apple uses to restore
+      sealed install media. Plan: put `141-12293-176.raw` (2.7 GB) plus
+      `grow_tool` on the HFS+ carrier partition 5 (Linux HFS+ **write**
+      is verified working on the Pi 4B: mount, write, unmount OK; the
+      guest mounts the same volume read-only and `mount_hfs` works there),
+      then in BaseSystem SU: `mount_hfs /dev/disk0s5 /Volumes`;
+      `newfs_apfs -A -v CRYPTEX /dev/rdiskN` (spare volume in the OS
+      container); `mount_apfs /dev/diskNs5 /Volumes/cx`;
+      `asr restore --source /Volumes/141-12293-176.raw --target /Volumes/cx
+      --erase --noverify`; then mount Preboot and
+      `cp -R /Volumes/cx/. /Volumes/<preboot>/Cryptexes/OS/`.
+      If asr rejects a raw image, convert it with `hdiutil convert` in
+      the guest (hdiutil presence in BaseSystem is unconfirmed) or place
+      a UDIF copy on the carrier.
+   b. Re-examine the ignition preboot EACCES in the same session, since
+      with Cryptex content present ignition may behave differently. Useful
+      clue for that investigation: in a **BaseSystem** SU boot the system
+      itself mounts its own Preboot at `/System/Volumes/Preboot`
+      (`df` showed `disk2s3` there), so mounting at that path is possible
+      in that environment; only the OS-root ignition call fails.
 
 Status at end of 2026-12-13: Pi 5 is at the BaseSystem single-user
 prompt (stable, watchdog disabled in SU); OS Preboot is mounted at
