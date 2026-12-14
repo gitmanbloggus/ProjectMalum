@@ -81,36 +81,33 @@ volume and reaches `-sh-3.2#` with the root mounted.
 **Acceptance:** serial log shows `mount-complete volume macOS Base System`,
 `load_init_program`, and the single-user shell; no panic in the capture.
 
-### A4. OS container root mount `[WIP]`
+### A4. OS container root mount `[HW]`
 
-- `[HW]` Earlier OS kernels reached `mount-complete volume Macintosh HD` and
-  `libignition` start.
-- `[HW]` After later guest read-write mounts, a boot failed at
-  `apfs_vfsop_mountroot` with `I/O error` (5). Media verified intact from the
-  host (GPT and both container superblocks read correctly); SDHCI `ro=1` was
-  ruled out because every successful OS boot also ran `ro=1`.
-- Working hypothesis: APFS needs to replay/write a checkpoint after the guest
-  read-write mounts, which a read-only mount cannot do. A `ravyn_sdhci_rw=1`
-  pack is installed on the card and is the next test.
+- `[HW]` Root mounts and `libignition` starts when the card is mounted
+  writeable (`ravyn_sdhci_rw=1`, `ro=0`): the earlier `I/O error` at
+  `apfs_vfsop_mountroot` was APFS needing to replay/write a checkpoint after
+  guest read-write mounts, which a read-only mount cannot do.
+- Evidence: `BSD root: disk0s3` -> `apfs: mountroot called!` ->
+  `disk1s1 mount-complete volume Macintosh HD` (2026-12-14, serial capture).
 
-**Acceptance:** OS boot reaches `mount-complete volume Macintosh HD` and
-`libignition` again; the seral log is captured and archived.
+**Acceptance:** met - OS boot reaches `mount-complete volume Macintosh HD` and
+`libignition`.
 
-### A5. Ignition's Preboot mount `[WIP]`
+### A5. Ignition's Preboot mount `[HW]`
 
 The path-dependent `EPERM` was root-caused to the MACF mount check, which
 evaluates the sandbox/AppleSystemPolicy `file-mount` rule (op 23).
-`malum-xlate/inject_el1_shim.py` now makes `_hook_mount_check_mount` return
+`malum-xlate/inject_el1_shim.py` makes `_hook_mount_check_mount` return
 "allowed" (byte-verified prologue and op-id site).
 
 - `[QEMU]` With the patch, `mount_tmpfs` under `/System/Volumes` succeeds and
   no `System Policy: … deny` line appears.
-- `[HW]` Not yet observed: the OS boot that carried the patch failed earlier at
-  root mount (A4), so ignition never ran.
+- `[HW]` OS boot logs `libignition: preboot: mounting preboot: dev = /dev/disk1s3`
+  and APFS logs `disk1s3 mount-complete volume Preboot, requested by: launchd
+  (pid 1)`; the following failure is the separate volume-group directory item
+  (A7).
 
-**Acceptance:** an OS boot logs
-`libignition: preboot: mounting preboot: dev = …` followed by an APFS
-`mount-complete volume Preboot` (no `failed to mount preboot: 13`).
+**Acceptance:** met - ignition mounts Preboot on hardware.
 
 ### A6. Cryptex provisioning `[BLOCKED]`
 
@@ -133,10 +130,17 @@ must be installed there.
 without the BaseSystem fallback, or the fallback is explicitly documented as an
 experimental bring-up shim with removal criteria.
 
-### A7. `mount-phase-1`, volume group and Data firmlinks
+### A7. `mount-phase-1`, volume group and Data firmlinks `[WIP]`
 
-Not started. Needs the A2 volume-group binding, `Data` mounted, and
-`apfs_boot_util`-style firmlink stitching.
+Current gate. After mounting Preboot, ignition stops at
+`preboot: failed to open preboot group directory: 2` (`ENOENT`) because the OS
+container has no APFS volume group: `Macintosh HD` (System) and `Data` are not
+bound, so there is no `/System/Volumes/Preboot/<VolumeGroupUUID>` directory.
+Upstream's `malum-xlate/apfs_grow.c` implements the bind (`vgadd`, selector 41)
+and is built/signed for the next BaseSystem SU session.
+
+Still to do: bind System+Data, create the Preboot group directory, let
+`mount-phase-1` mount Data and stitch the firmlinks.
 
 **Acceptance:** boot task `mount-phase-1` exits 0; `/System/Volumes/Data` is
 mounted and stitched; no `mount_by_role` failures.

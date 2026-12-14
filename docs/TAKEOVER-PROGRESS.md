@@ -841,3 +841,43 @@ without it differ in exactly one 256-byte run at `0x79904` — the DeviceTree
 `random-seed` property, which `malum_pack.py` now lets the caller fix for
 reproducible/test images (the default remains fresh `os.urandom(256)`; a fixed
 seed must not be used for production images).
+
+### 2026-12-14: OS boot reaches ignition and mounts Preboot on hardware
+
+Booting the OS kernel with keystore patches + mount-policy patch +
+`ravyn_sdhci_rw=1` (`kernel_2712_os_mp_rw.img`) on the Pi 5:
+
+```
+[RAVYN-SDHCI] ONLINE! ... ro=0
+BSD root: disk0s3
+apfs_vfsop_mountroot: apfs: mountroot called!
+disk1s1 mount-complete volume Macintosh HD
+libignition: preboot: mounting preboot: dev = /dev/disk1s3, uid = 0, gid = 0
+apfs_log_op_with_proc: disk1s3 mount-complete volume Preboot, requested by: launchd (pid 1)
+libignition: preboot: failed to open preboot group directory: 2
+libignition: preboot: ignition failed: 2
+dyld[1]: ignite() returned 2
+... dyld cache not loaded / Library not loaded: /usr/lib/libSystem.B.dylib
+```
+
+Findings:
+- The mountroot `EIO` is fixed by the writeable SDHCI mount: the container
+  needed checkpoint replay after the guest read-write mounts, which a
+  read-only mount cannot perform (`ro=0` in this boot vs `ro=1` before).
+- **The mount-policy patch works on hardware:** launchd (pid 1) is allowed to
+  mount `/System/Volumes/Preboot` and APFS logs `mount-complete volume
+  Preboot`.
+- The next gate is one step later: `libignition` tries to open the
+  **preboot group directory** (`/System/Volumes/Preboot/<VolumeGroupUUID>`) and
+  gets `ENOENT (2)` because the OS container has no APFS volume group —
+  `Macintosh HD` (System) and `Data` were never bound. Because ignition then
+  aborts (`ignition failed: 2`), the cryptex is never activated, which is why
+  dyld then fails to load the shared cache/libSystem even though Preboot is
+  mounted.
+- Upstream's `malum-xlate/apfs_grow.c` already implements the bind:
+  `apfs_grow vgadd <device> <vol_idx...>` via `AppleAPFSUserClient` selector 41
+  (`methodContainerVolumeGroupAdd`). Built as arm64e ad-hoc
+  (`cdhash e7d2497c...`), injected into the BaseSystem SU kernel
+  (`kernel_2712_su_apfs.img`, sha `d5c8d511...`) together with grow_tool_v2,
+  and staged for the next hardware session: run `vgadd` on the OS container,
+  then create the `<VolumeGroupUUID>` directory in the OS Preboot volume.
