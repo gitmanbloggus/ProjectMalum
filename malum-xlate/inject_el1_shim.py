@@ -324,6 +324,13 @@ def one_time_patches(kc: bytearray) -> None:
         raise RuntimeError(f"unexpected environmentEvaluateManifestWithContext prologue at {VA_ENV_EVAL_MANIFEST:#x}")
     wr32(kc, VA_ENV_EVAL_MANIFEST, 0x52800000)      # mov w0, #0 (success)
     wr32(kc, VA_ENV_EVAL_MANIFEST + 4, 0xD65F03C0)  # ret
+    # Same identity problem one level down: payload ("trcs" trust cache)
+    # signature/identity evaluation fails (-1, 18). Treat it as successful.
+    VA_ENV_EVAL_PAYLOAD = 0xFFFFFE0009957968
+    if (rd32(kc, VA_ENV_EVAL_PAYLOAD), rd32(kc, VA_ENV_EVAL_PAYLOAD + 4)) != (0xD503245F, 0xD503237F):
+        raise RuntimeError(f"unexpected environmentEvaluatePayloadWithContext prologue at {VA_ENV_EVAL_PAYLOAD:#x}")
+    wr32(kc, VA_ENV_EVAL_PAYLOAD, 0x52800000)      # mov w0, #0 (success)
+    wr32(kc, VA_ENV_EVAL_PAYLOAD + 4, 0xD65F03C0)  # ret
 
 
 def main() -> None:

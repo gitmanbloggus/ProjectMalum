@@ -982,3 +982,17 @@ DT chosen fields are zero. Added a one-time patch making
 since the graft trust-cache load has no other way past the identity check on
 this undecorated boot; removal criterion is real device-identity provisioning.
 Packed `kernel_2712_os_pb6.img` (sha `af641504...`) and staged.
+
+Next boot (`pb6`, manifest bypass): the Image4 manifest evaluation now
+completes (aux, anti-replay, trust evaluation all successful) and control
+moves to **payload** evaluation, which fails the same way for the trust-cache
+payload:
+
+```
+Image4: payload evaluation: starting signature evaluation: Cryptex1|Splat
+Image4: payload evaluation: payload type: 'trcs'
+Image4: payload evaluation: failed: -1, 18
+```
+
+`environmentEvaluatePayloadWithContext` (0xfffffe0009957968) is patched to
+return success as well (`kernel_2712_os_pb7.img`, sha `02d0a3b7...`).
