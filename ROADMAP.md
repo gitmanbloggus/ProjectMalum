@@ -47,8 +47,8 @@ Close the gaps that stopped the chain at a bare clone.
 | TrustCache parse/merge + external container CLI | `[CI]` | `malum-xlate/trustcache.py`, `build_trustcache.py`, `tests/test_trustcache.py` |
 | Raw APFS container → GPT image | `[CI]` | `malum-xlate/wrap_apfs_gpt.py`, `tests/test_wrap_apfs_gpt.py` |
 | Blank-media provisioner | `[CI]` | `malum-bmc/host/pi5_provision_sd.py`, `tests/test_pi5_provision_sd.py` |
-| IPSW member extraction → `vma2_raw.img` + DeviceTree | **missing as a script** | Extraction (IM4P → DER → LZFSE) was performed ad hoc; Q2/Q3 of `INSTALL-TRACE.md` are answered in prose but not executable from the tree |
-| End-to-end "IPSW → boot image" build entry point | **missing** | Today the chain is the sequence in `TAKEOVER-PROGRESS.md` §"Chain steps verified" |
+| IPSW member extraction → `vma2_raw.img` + DeviceTree | `[CI]` | `malum-xlate/ipsw_unwrap.py` (+ `tests/test_ipsw_unwrap.py`) parses the DER IM4P strictly and decodes LZFSE via `liblzfse`; on the real members it reproduces `vma2_raw.img` (81,674,240 B) and `DeviceTree.vma2macosap.bin` (61,212 B) byte-identically |
+| End-to-end "IPSW → boot image" build entry point | **missing** | Today the chain is the sequence in `TAKEOVER-PROGRESS.md` §"Chain steps verified", with `ipsw_unwrap.py` supplying the first step |
 
 **Acceptance:** from a clean clone plus a user-supplied IPSW and `liblzfse`, one
 documented command produces `vma2_raw.img`, the matching DeviceTree and the

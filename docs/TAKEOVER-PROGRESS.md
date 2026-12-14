@@ -47,8 +47,10 @@ second value is the uncompressed size, plus an optional IM4M element.
   sizes exactly: `kernelcache.release.vma2.macho` (81,674,240 B) and
   `DeviceTree.vma2macosap.bin` (61,212 B).
 
-Note: the DER payload extraction used for this investigation is not yet a
-repo script; it needs to be added as a documented step.
+Note: the DER payload extraction used for this investigation was originally
+done ad hoc; it is now implemented as `malum-xlate/ipsw_unwrap.py`
+(strict DER IM4P parsing + `liblzfse` decode, with tests), and reproduces
+both binaries byte-identically.
 
 ## Section 3 solved: `vma2_raw.img` is the `.macho` file
 
