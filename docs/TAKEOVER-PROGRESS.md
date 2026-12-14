@@ -719,3 +719,23 @@ container), because the script prepends the external 8-byte header itself.
 `--extra-args` must be passed as `--extra-args=-s` (a bare `-s` is parsed
 as an option), and the cryptex-as-root boot needs ~150 s of TCG before it
 reaches mountroot.
+
+### Next hardware session: exact sequence
+
+1. Card in Pi 4B reader; copy `kernel_2712_su_mp.img` over
+   `/boot`-equivalent EFI `kernel_2712.img`; optionally stage the cryptex
+   root hash/ticket at p5 offsets `0x10000`/`0x20000` (`bs=512 skip=128`
+   / `skip=256 count=7`) for the authenticated fallback.
+2. Card in Pi 5, power on. On the Pi 4B:
+   `python3 ~/malum-stage/pi5_cryptex_install.py /dev/ttyAMA0 /tmp/cx.log`
+   (probe only). Expected: `mount-complete` for
+   `FizzB26B131.arm64eSystemCryptex` via one of the `-o ro` variants.
+3. Re-run with `--copy` to install the real content into
+   `<OS Preboot>/Cryptexes/OS` (ditto, falling back to `cp -R`). This is a
+   multi-GB copy on the SD card and can take a long time.
+4. Card back to Pi 4B; install `kernel_2712_os_mp.img`; card to Pi 5 and
+   power on with serial capture. Check whether ignition now logs
+   `mount-complete volume Preboot` and advances past
+   `cryptex1 sniff`.
+5. If ignition still fails, the mount-policy patch can be excluded as the
+   cause and the next probe is a gdb/kdp session on the OS boot.

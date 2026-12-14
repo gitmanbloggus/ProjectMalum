@@ -117,9 +117,9 @@ try:
     if cryptex is None:
         # Fallback: authenticated variant needs the root hash + ticket. They are
         # staged raw on partition 5 at 0x10000 / 0x20000.
-        run("dd if=/dev/rdisk0s5 of=/mnt/rh.im4p bs=512 skip=128 count=1", timeout=120)
-        run("dd if=/dev/rdisk0s5 of=/mnt/ap.im4m bs=512 skip=256 count=7", timeout=120)
-        out = run("mount_apfs -o ro -P /mnt/rh.im4p -M /mnt/ap.im4m /dev/disk0s4 /Volumes/cx",
+        run("dd if=/dev/rdisk0s5 of=/Volumes/rh.im4p bs=512 skip=128 count=1", timeout=120)
+        run("dd if=/dev/rdisk0s5 of=/Volumes/ap.im4m bs=512 skip=256 count=7", timeout=120)
+        out = run("mount_apfs -o ro -P /Volumes/rh.im4p -M /Volumes/ap.im4m /dev/disk0s4 /Volumes/cx",
                   timeout=300)
         if "mount-complete" in out:
             cryptex = "authenticated -o ro"
@@ -152,12 +152,19 @@ try:
         sys.exit(0)
 
     run("mkdir -p /Volumes/pb/Cryptexes/OS.new", timeout=180)
-    run("cp -R /Volumes/cx/. /Volumes/pb/Cryptexes/OS.new/", timeout=5000)
+    # ditto preserves modes/ownership/xattrs/resource forks; cp -R is the
+    # fallback. Either way the guest APFS hands us decmpfs-decoded data.
+    run("which ditto", timeout=120)
+    out = run("ditto /Volumes/cx /Volumes/pb/Cryptexes/OS.new", timeout=6000)
+    if "not found" in out or "ditto:" in out:
+        run("cp -R /Volumes/cx/. /Volumes/pb/Cryptexes/OS.new/", timeout=6000)
     run("ls /Volumes/pb/Cryptexes/OS.new", timeout=300)
+    run("ls -l /Volumes/pb/Cryptexes/OS.new/usr/lib/libSystem.B.dylib", timeout=300)
     run("df -h", timeout=180)
-    run("rm -rf /Volumes/pb/Cryptexes/OS", timeout=1200)
+    run("rm -rf /Volumes/pb/Cryptexes/OS", timeout=1800)
     run("mv /Volumes/pb/Cryptexes/OS.new /Volumes/pb/Cryptexes/OS", timeout=300)
-    run("ls /Volumes/pb/Cryptexes/OS/usr/lib/libSystem.B.dylib", timeout=180)
+    run("ls -l /Volumes/pb/Cryptexes/OS/usr/lib/libSystem.B.dylib", timeout=180)
+    run("ls /Volumes/pb/Cryptexes/OS/System/Library/dyld | head -5", timeout=300)
     print("[CX] done", flush=True)
 finally:
     log.close()
