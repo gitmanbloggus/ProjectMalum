@@ -326,14 +326,23 @@ Two remaining blockers, both now precisely characterised:
       - mounting the same volume twice at `/Volumes` -> `Operation
         already in progress` (err 37), i.e. a double mount is reported
         differently from the EACCES.
-      - Strong inference: the EACCES is a **stacking denial** — something
-        is already mounted at `/System/Volumes/Preboot` when ignition
-        asks (in BaseSystem SU it is that system's own Preboot;
-        `df` showed `disk2s3` there). For the OS boot this implies a mount
-        already exists at that path, so ignition is mounting on top of it.
-      Next: confirm what occupies that path during an OS boot (e.g. have
-      the pi5 kext print the mount list at `bsd_init` hook time), then
-      either prevent the early mount or make ignition skip its own.
+      - Strong inference debunked: an OS-boot serial log shows **exactly
+        one** `mount-complete` before ignition (`Macintosh HD` as root);
+        nothing is mounted at `/System/Volumes/Preboot` when ignition
+        mounts. So this is **not** a stacking collision.
+      - `/System/Volumes/Preboot` in the OS image is a plain directory
+        (`mode 755`, same as `/Volumes`), so a bad mount-point type is not
+        it either. Neither sealed-root nor directory-permission theory
+        survives.
+      - `_mountlist` is **not** a symbol in the real kernelcache (only
+        `_rootvnode` resolves), so the deferred-thread mountlist probe
+        would need a different anchor and is not a cheap option.
+      Next cheap experiment: in BaseSystem SU, mount any volume at an
+      *unoccupied* path under `/System/Volumes` (e.g. `/System/Volumes/VM`,
+      which is an empty dir) and compare with `/Volumes`. If that also
+      returns EPERM, the denial is a policy over the `/System/Volumes`
+      subtree rather than about the specific path; if it succeeds, the
+      denial is specific to a path that was mounted earlier in that boot.
       Note `/usr/lib/libignition*` is not present in BaseSystem
       (`ls /usr/lib | grep -i ignit` empty) — ignition appears to live
       inside launchd itself, so source-level flag inspection is not
