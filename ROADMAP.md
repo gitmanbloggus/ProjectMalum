@@ -48,12 +48,13 @@ Close the gaps that stopped the chain at a bare clone.
 | Raw APFS container → GPT image | `[CI]` | `malum-xlate/wrap_apfs_gpt.py`, `tests/test_wrap_apfs_gpt.py` |
 | Blank-media provisioner | `[CI]` | `malum-bmc/host/pi5_provision_sd.py`, `tests/test_pi5_provision_sd.py` |
 | IPSW member extraction → `vma2_raw.img` + DeviceTree | `[CI]` | `malum-xlate/ipsw_unwrap.py` (+ `tests/test_ipsw_unwrap.py`) parses the DER IM4P strictly and decodes LZFSE via `liblzfse`; on the real members it reproduces `vma2_raw.img` (81,674,240 B) and `DeviceTree.vma2macosap.bin` (61,212 B) byte-identically |
-| End-to-end "IPSW → boot image" build entry point | **missing** | Today the chain is the sequence in `TAKEOVER-PROGRESS.md` §"Chain steps verified", with `ipsw_unwrap.py` supplying the first step |
+| End-to-end "IPSW → boot image" build entry point | `[CI]` | `malum-xlate/build_pi5_boot.py` (+ `tests/test_build_pi5_boot.py`) runs the six stages with explicit argv, validates every input, and can refuse a mismatched IPSW with `--expect-build`; with `--random-seed` two independent builds are byte-identical, otherwise only the 256-byte DeviceTree `random-seed` differs |
 
 **Acceptance:** from a clean clone plus a user-supplied IPSW and `liblzfse`, one
-documented command produces `vma2_raw.img`, the matching DeviceTree and the
-TrustCache set; a negative test rejects an IPSW whose `SystemVersion` is not
-`26B131`.
+documented command builds a boot image; `--expect-build 26B131` refuses a
+mismatched IPSW (unit-tested); and two builds with the same `--random-seed`
+are byte-identical (verified locally). Remaining limitation: the TrustCache set
+is still passed on the command line rather than derived from the IPSW groups.
 
 ### A2. Blank-media provisioning `[WIP]`
 

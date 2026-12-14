@@ -816,3 +816,28 @@ Checks done before drawing a conclusion:
 - If the RW boot still fails, the next step is to inspect the exact APFS
   read that fails (gdb on the QEMU PCIe harness, which can reproduce a
   disk-root mount) rather than guessing.
+
+### 2026-12-14: one-command build path and reproducibility
+
+The chain is now executable end to end:
+
+```
+python3 malum-xlate/build_pi5_boot.py \
+  --kernelcache-im4p <kernelcache.release.vma2> \
+  --device-tree-im4p <DeviceTree.vma2macosap.im4p> \
+  --trustcaches <a.tc,b.tc,...> --root-dev disk0s3 \
+  --lzfse-so <liblzfse.so> --out build/work/kernel_2712.img
+```
+
+Six stages, each a subprocess with explicit argv: IM4P unwrap (kernelcache +
+DeviceTree), translate, shim/one-time patches, kext build+inject, pack. Inputs
+are validated before any stage; `--expect-build 26B131` reads
+`SystemVersion.plist` and refuses a mismatched IPSW; `--dry-run` prints the
+plan.
+
+Reproducibility measured on real inputs: two builds with the same
+`--random-seed` are byte-identical (`sha256 59afa48f58d1cceb…`), and two builds
+without it differ in exactly one 256-byte run at `0x79904` — the DeviceTree
+`random-seed` property, which `malum_pack.py` now lets the caller fix for
+reproducible/test images (the default remains fresh `os.urandom(256)`; a fixed
+seed must not be used for production images).

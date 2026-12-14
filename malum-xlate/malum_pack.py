@@ -59,7 +59,22 @@ def main():
     ap.add_argument("--extra-cdhashes", default="", help="Comma-separated list of raw 40-hex-char SHA-256 CDHashes to inject into TrustCache v2 Module 0")
     ap.add_argument("--root-dev", default="", help="Optional BSD root device, e.g. disk0s3")
     ap.add_argument("--extra-args", default="ravyn_pi5=1", help="Extra XNU boot-args (default: ravyn_pi5=1)")
+    ap.add_argument("--random-seed", default=None,
+                    help="512 hex chars fixing the DT random-seed property; for reproducible/"
+                         "test builds only (default: fresh os.urandom(256) per image)")
     args = ap.parse_args()
+
+    if args.random_seed is None:
+        dt_random_seed = os.urandom(256)
+    else:
+        try:
+            dt_random_seed = bytes.fromhex(args.random_seed)
+        except ValueError:
+            raise SystemExit("ERROR: --random-seed must be hexadecimal")
+        if len(dt_random_seed) != 256:
+            raise SystemExit(
+                f"ERROR: --random-seed must encode 256 bytes (512 hex chars), got {len(dt_random_seed)}"
+            )
 
     mem_size = 0x1BC000000 if args.mem_gb == 7 else MEM_SIZE
     fb_width, fb_height, fb_stride, fb_reserve = 1024, 768, 4096, 4 * 1024 * 1024
@@ -165,7 +180,7 @@ def main():
     dt.set("/device-tree", "platform-name", b"vma2macos\x00")
     dt.put_u64("/device-tree/chosen", "dram-base", PHYS_BASE)
     dt.put_u64("/device-tree/chosen", "dram-size", managed_mem)
-    dt.put("/device-tree/chosen", "random-seed", os.urandom(256))
+    dt.put("/device-tree/chosen", "random-seed", dt_random_seed)
     dt.put("/device-tree/chosen", "protected-data-access", bytes(4))
     dt.put("/device-tree/chosen", "sepfw-load-at-boot", bytes(4))
     # Pi 5 has no Apple SEP / iBoot System Container (iSC): DELETE has-xart completely
