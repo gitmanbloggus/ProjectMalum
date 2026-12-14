@@ -98,7 +98,10 @@ try:
     run("")
     run("ls /dev/disk*", timeout=180)
 
-    run("mkdir -p /Volumes", timeout=120)
+    # /Volumes on the BaseSystem root is read-only, so create the mount points
+    # inside a small tmpfs instead of on the root filesystem.
+    run("umount /Volumes", timeout=60)
+    run("mount_tmpfs -s 128m tmpfs /Volumes", timeout=180)
     run("mkdir -p /Volumes/cx", timeout=120)
 
     cryptex = None
@@ -135,6 +138,7 @@ try:
 
     # Locate the OS Preboot volume (160 GiB container, role Preboot).
     pb = None
+    run("mkdir -p /Volumes/pb", timeout=120)
     for n in (1, 2, 3, 4):
         out = run(f"mount_apfs /dev/disk{n}s3 /Volumes/pb", timeout=240)
         if "volume Preboot" in out and "41943040" in out:
@@ -143,7 +147,8 @@ try:
         if "mount-complete" in out:
             run("umount /Volumes/pb", timeout=60)
     if pb is None:
-        print("[CX] OS Preboot volume not found", flush=True)
+        print("[CX] OS Preboot volume not found; mount table follows", flush=True)
+        run("df -h", timeout=180)
         sys.exit(3)
     print(f"[CX] OS Preboot = disk{pb}s3", flush=True)
 
