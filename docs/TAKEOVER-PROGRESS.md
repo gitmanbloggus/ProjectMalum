@@ -252,6 +252,25 @@ create Preboot/VM/Data with `newfs_apfs -A -v <name> -R <role> rdisk<N>`,
 populate Cryptexes/OS from the SystemOS image, bind the volume group,
 then restore `kernel_2712_os.img` as the boot kernel.
 
+Status at end of 2026-12-13: Pi 5 is at the BaseSystem single-user
+prompt (stable, watchdog disabled in SU). UART wiring Pi4B<->Pi5 GPIO
+header verified end-to-end (115200, Pi 4B `ttyAMA0` via `enable_uart=1` +
+`dtoverlay=miniuart-bt`, serial-getty disabled; Pi 5 default routes
+UART10/AMA10 to GPIO, `enable_uart=1` remaps UART0 there for macOS).
+Provisioner `grow_tool` (Mach-O arm64e, `APFSContainerResize` via
+dynamic_lookup) is built at `build/work/grow_tool` (gitignored) and
+staged on the card EFI partition and on the Pi 4B, but in-guest execution
+is not yet proven: serial transfers into the SU shell corrupt under
+burst input (PL011 FIFO drops past ~35-char bursts, CR/LF submission
+quirks, tmux/screen pty interactions). BaseSystem SU has no
+python/base64/openssl/mount_msdosfs/mount_exfat helpers that work
+(msdosfs and exfat kexts are not in the boot KC and standalone kmutil
+refuses them; `diskutil` refuses in SU without diskarbitrationd).
+Most reliable next path: boot BaseSystem in *normal* mode and use GUI
+Terminal `diskutil apfs resizeContainer/addVolume` + cp for Cryptexes,
+or a paced (<=8-byte chunk) serial transfer of grow_tool to a tmpfs
+mountpoint (`mount_tmpfs` on /Volumes works and persists in SU).
+
 ## Still open
 
 - Section 6 blank-SD provisioning: `malum-bmc/host/pi5_provision_sd.py`
