@@ -314,17 +314,30 @@ Two remaining blockers, both now precisely characterised:
       `/System/Volumes/Preboot` is empty at that point — the Cryptex lives
       inside the very volume whose mount is denied.
    c. Therefore the **ignition preboot EACCES is the single gate** and must
-      be solved first. Cheap experiments for it:
-      - In BaseSystem SU, `mount_apfs /dev/disk<OS>s3
-        /System/Volumes/Preboot` (mounting at the *exact* path ignition
-        uses, rather than `/Volumes`) and compare the result with
-        `/Volumes`.
-      - `strings` on BaseSystem's `libignition` in-guest for the mount
-        flags/device string it passes (e.g. MNT_RDONLY/MNT_NOBROWSE, or a
-        `fspec` prefix), to reproduce ignition's call exactly.
-      - Try the same mount as a non-pid-1 process after `launchctl` has
-        set up the environment, and with the volume already mounted once
-        (does a second mount return EACCES or EALREADY?).
+      be solved first. Result of the first experiments (BaseSystem SU):
+      - `mount_apfs /dev/disk1s3 /Volumes` -> **mount-complete**
+        (same volume, same session).
+      - `mount_apfs /dev/disk1s3 /System/Volumes/Preboot` -> **Operation
+        not permitted** (the errno 13 ignition reports), reproduced
+        deterministically. So the failure is *path*-dependent, not
+        volume-dependent.
+      - `umount /System/Volumes/Preboot` -> also **Operation not
+        permitted** (the path is a protected system mount there).
+      - mounting the same volume twice at `/Volumes` -> `Operation
+        already in progress` (err 37), i.e. a double mount is reported
+        differently from the EACCES.
+      - Strong inference: the EACCES is a **stacking denial** — something
+        is already mounted at `/System/Volumes/Preboot` when ignition
+        asks (in BaseSystem SU it is that system's own Preboot;
+        `df` showed `disk2s3` there). For the OS boot this implies a mount
+        already exists at that path, so ignition is mounting on top of it.
+      Next: confirm what occupies that path during an OS boot (e.g. have
+      the pi5 kext print the mount list at `bsd_init` hook time), then
+      either prevent the early mount or make ignition skip its own.
+      Note `/usr/lib/libignition*` is not present in BaseSystem
+      (`ls /usr/lib | grep -i ignit` empty) — ignition appears to live
+      inside launchd itself, so source-level flag inspection is not
+      available from that image.
 
 Status at end of 2026-12-13: Pi 5 is at the BaseSystem single-user
 prompt (stable, watchdog disabled in SU); OS Preboot is mounted at
