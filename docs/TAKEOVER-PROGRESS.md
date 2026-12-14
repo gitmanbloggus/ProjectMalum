@@ -380,6 +380,31 @@ Two remaining blockers, both now precisely characterised:
       pi5 kext could call `vfs_mount` after APFS has loaded, bypassing the
       userspace entitlement check), or find the entitlement/context that
       ignition needs on the OS root.
+
+      **Workaround that got past dyld:** because the OS root is mounted
+      RW and `/System/Volumes/Preboot` is a real directory *inside that
+      filesystem*, BaseSystem's `usr/lib` and `System/Library/dyld` were
+      copied into `<OS root>/System/Volumes/Preboot/Cryptexes/OS` from a
+      BaseSystem SU boot. Result on the next OS-root boot:
+      - the `Library not loaded: /usr/lib/libSystem.B.dylib` panic is
+        **gone** (dyld now finds the Cryptex content via the root FS), so
+        the dyld wall is passed;
+      - ignition still reports `preboot: failed to mount preboot: 13`
+        (the mount is genuinely not happening) and then **hangs** with no
+        further kernel or userspace output, HDMI blank, no panic and no
+        reboot. That hang is the new state of the blocker: launchd/ignition
+        does not abort, but does not proceed either.
+      - Same boot also logs `apfs_extract_root_hash_arm: could not
+        retrieve system-volume-auth-blob from device tree` earlier, i.e.
+        the root volume is mounted without a seal authenticator (expected
+        for this port, unrelated to the EPERM).
+      Next diagnostics, in order: (1) get a stack of the hung launchd
+      (kdp over UART with `debug=0x14e` is already configured, needs an
+      lldb/`kdp` client); (2) kernel-side `vfs_mount` of Preboot from the
+      pi5 kext before launchd starts, so ignition's own mount finds it
+      already mounted (it tolerates `EALREADY` differently than EPERM —
+      worth testing); (3) neutralise the restricted-flag denial for the
+      Preboot target specifically.
       Note `/usr/lib/libignition*` is not present in BaseSystem
       (`ls /usr/lib | grep -i ignit` empty) — ignition appears to live
       inside launchd itself, so source-level flag inspection is not
