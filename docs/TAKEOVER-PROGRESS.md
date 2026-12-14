@@ -343,6 +343,26 @@ Two remaining blockers, both now precisely characterised:
       returns EPERM, the denial is a policy over the `/System/Volumes`
       subtree rather than about the specific path; if it succeeds, the
       denial is specific to a path that was mounted earlier in that boot.
+
+      **Results (one BaseSystem SU boot, kernel with grow_tool v1):**
+      - control: `mount_apfs /dev/disk3s3 /Volumes` -> mount-complete (OK)
+      - `mount_apfs -u 0 -g 0 /dev/disk3s3 /Volumes` (reproduces the
+        `uid = 0, gid = 0` in ignition's log) -> **mount-complete**, so the
+        owner-mount theory is **rejected**
+      - `mount_apfs /dev/disk3s3 /System/Volumes/VM` (unoccupied dir) ->
+        **Operation not permitted** -> the denial is a **policy over the
+        `/System/Volumes` subtree**, not about the specific path, volume or
+        mount flags
+      - counter-example from the same boot: **launchd (pid 1) mounted
+        `/System/Volumes/Preboot` successfully** (`disk2s3
+        mount-complete`), so the operation is permitted for the boot
+        process and denied to a normal shell — the remaining question is
+        what precondition/entitlement differs in the OS-root boot.
+      Remaining leads: compare the OS image's `/System/Volumes` against
+      BaseSystem's (ownership/flags/firmlink state); check whether the OS
+      root's Preboot mount point is expected to be created by
+      `apfs_boot_util` before ignition; and determine whether ignition's
+      EPERM is really `mount(2)` or a preceding auth step that reports 13.
       Note `/usr/lib/libignition*` is not present in BaseSystem
       (`ls /usr/lib | grep -i ignit` empty) — ignition appears to live
       inside launchd itself, so source-level flag inspection is not
