@@ -958,3 +958,27 @@ So pb5 keeps the original literal (the publish runs) and replaces the
 that leaves `matching` and `mediaProperty` NULL): the resource is published
 for ignition, and XNU falls back to `rd=disk0s3` instead of the timed-out
 resource match. `kernel_2712_os_pb5.img` (sha `d46b3e1c...`) staged.
+
+Cryptex1 graft install (2026-12-14): the Preboot volume-group directory now
+holds `cryptex1/current/{os.dmg, os.dmg.root_hash, os.dmg.trustcache,
+apticket.vma2macosap.im4m}` (copied in BaseSystem SU; files truncated to exact
+IM4P/IM4M lengths). With those, ignition's cryptex1 sniff opens all four
+objects and gets as far as loading the cryptex trust cache, then fails:
+
+```
+graft: os: opened object: name = os.dmg.trustcache, type = os hyper dmg trust cache, slot = 3
+graft: os: selected im4m spec: image4 manifest
+Image4: manifest evaluation: starting trust evaluation
+Image4: manifest evaluation: starting signature and identity evaluation: Cryptex1|Splat
+Image4: manifest evaluation: failed: -1, 17
+graft: os: failed to load trust cache: 89
+```
+
+All three file SHA-384s match digests in the im4m (trcs, cssy, os.dmg), so the
+inputs are correct. The manifest identity fields (BORD=0x20, CHIP=0x00fe00,
+CPOD/CPRO/SDOM/augs/... ) are non-zero while the virtual boot environment's
+DT chosen fields are zero. Added a one-time patch making
+`environmentEvaluateManifestWithContext` (0xfffffe00099573e8) return success,
+since the graft trust-cache load has no other way past the identity check on
+this undecorated boot; removal criterion is real device-identity provisioning.
+Packed `kernel_2712_os_pb6.img` (sha `af641504...`) and staged.

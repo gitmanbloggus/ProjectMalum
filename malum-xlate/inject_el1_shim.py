@@ -313,6 +313,18 @@ def one_time_patches(kc: bytearray) -> None:
         raise RuntimeError(f"unexpected branch at {VA_BOOT_UUID_CBZ:#x}")
     wr32(kc, VA_BOOT_UUID_CBZ, 0x1400001A)       # b 0xa7bb460 (zero matching+mediaProperty)
 
+    # Image4 manifest evaluation (used by libignition's cryptex graft to load
+    # the cryptex trust cache): the virtual boot environment carries no device
+    # identity (BORD/CHIP/ECID/nonces are zero in the stock vma2 DT), so the
+    # manifest signature/identity evaluation fails (-1, 17) and the trust cache
+    # load aborts with errno 89. Treat manifest evaluation as successful.
+    # Removal criterion: once real device identity/nonce provisioning exists.
+    VA_ENV_EVAL_MANIFEST = 0xFFFFFE00099573E8
+    if (rd32(kc, VA_ENV_EVAL_MANIFEST), rd32(kc, VA_ENV_EVAL_MANIFEST + 4)) != (0xD503245F, 0xD503237F):
+        raise RuntimeError(f"unexpected environmentEvaluateManifestWithContext prologue at {VA_ENV_EVAL_MANIFEST:#x}")
+    wr32(kc, VA_ENV_EVAL_MANIFEST, 0x52800000)      # mov w0, #0 (success)
+    wr32(kc, VA_ENV_EVAL_MANIFEST + 4, 0xD65F03C0)  # ret
+
 
 def main() -> None:
     work_default = Path(os.environ.get("MALUM_WORK_DIR", "build/work"))
