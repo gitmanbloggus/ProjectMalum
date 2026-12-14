@@ -363,6 +363,23 @@ Two remaining blockers, both now precisely characterised:
       root's Preboot mount point is expected to be created by
       `apfs_boot_util` before ignition; and determine whether ignition's
       EPERM is really `mount(2)` or a preceding auth step that reports 13.
+
+      **Root cause of the EPERM found (BSD flags):** `/System` (and
+      `/System/Library`) carry the **`restricted`** flag
+      (`drwxr-xr-x@ 10 0 0 restricted 320 /System`). Mounts placed under a
+      restricted directory are refused with EPERM, which is why every
+      `/System/Volumes/*` target fails while `/Volumes` succeeds, and why
+      no APFS log line appears. Additional confirmations: a *different*
+      volume (Base VM, `disk2s2`) at `/System/Volumes/VM` -> EPERM; OS
+      Preboot at `/System/Volumes/Hardware` -> EPERM.
+      Counter-example in the same boot: **launchd (pid 1) mounted
+      `/System/Volumes/Preboot` successfully**, i.e. the boot process is
+      permitted while a shell is not. The open question is therefore why
+      the OS-root ignition is refused when the BaseSystem one is not.
+      Promising next avenue: mount Preboot **from kernel context** (the
+      pi5 kext could call `vfs_mount` after APFS has loaded, bypassing the
+      userspace entitlement check), or find the entitlement/context that
+      ignition needs on the OS root.
       Note `/usr/lib/libignition*` is not present in BaseSystem
       (`ls /usr/lib | grep -i ignit` empty) — ignition appears to live
       inside launchd itself, so source-level flag inspection is not
