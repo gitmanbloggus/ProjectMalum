@@ -1,9 +1,14 @@
 # Install-chain takeover progress (2026-12-13)
 
-Status of the work following `docs/INSTALL-TRACE.md`, verified on a real
-macOS 27.2.1 (`26B131`) `vma2` kernelcache/DeviceTree downloaded by range
-request. Host verification only: no boot image was produced, no SD card was
-touched, and no physical Pi was involved.
+Running log of the work that follows `docs/INSTALL-TRACE.md`. It started as
+host-only verification but now covers the whole chain up to physical hardware:
+host tooling and tests, QEMU harnesses (RAMDisk single-user, PCIe OS-disk and
+PCIe disk-root boots), and a real Pi 5 with a provisioned 256 GB card that
+boots BaseSystem single-user and reaches `libignition` on the OS root.
+
+Entries are chronological. Later sections supersede earlier conclusions where
+they conflict; anything marked as a hypothesis is not verified. For the
+consolidated, evidence-classed status see `ROADMAP.md` (Track A).
 
 ## Environment
 

@@ -1,58 +1,216 @@
-# Project Malum — Engineering Roadmap (WIP)
+# Project Malum — Engineering Roadmap
 
 **Project Malum** runs genuine Apple Silicon **macOS 27.2.1 (Golden Gate, `26B131`)** bare-metal at **pure EL1 (`HCR_EL2.VM = 0`)** on **Raspberry Pi 5 (`BCM2712`)** with native **Broadcom VideoCore VII (`V3D 7.1.7`, 16-QPU @ 1.0 GHz)** Metal GPU acceleration.
 
----
+This roadmap has two tracks:
 
-## Completed Milestones
+- **Track A — Reproducible install & first boot.** From a bare clone and Apple's
+  stock IPSW to a booted macOS on a blank SD card. This is what the current
+  worktree is proving; it is the prerequisite for everything in Track B on a
+  fresh card.
+- **Track B — Feature milestones.** Desktop, GPU, networking, storage and audio.
+  These are reported from the upstream bench (see `docs/EXECUTION-LEDGER.md`
+  §2B) and are not re-verified in this worktree.
 
-- [x] **Pure-EL1 `arm64e` → ARMv8.2-A Static Binary Translation (`malum-xlate`):** Zero Stage-2 virtualization (`HCR_EL2.VM = 0`), zero hypervisor traps, 4-core Cortex-A76 SMP at full native speed.
-- [x] **Clean-Room C++20 BCM2712 Kernel Driver Suite (`malum-kext`):** Native `SDHCI` APFS root volume boot (`Macintosh HD` + `Data` + System Cryptex), VideoCore Mailbox, `1920×1080` HDMI negotiation, and full `V3D 7.1.7` GPU kernel driver (`4 GiB` MMU, `2,048` BOs, coalescing VA free-list, `2 MiB` OOM tile pool, zero-copy `IOSurface` import, single-syscall `SUBMIT_CL_BATCH`).
-- [x] **Full macOS 27.2.1 Aqua Desktop (`WindowServer` + `Finder` + `Dock` + `WallpaperAgent`):** Real 4K Golden Gate wallpaper, transparent Menu Bar, 20 crisp Dock icons + Trash inside frosted Liquid Glass pill, NotificationCenter, Plane-1 anti-aliased Finder shadows, **0 crashes, 0 Metal stubs**.
-- [x] **True Hardware Broadcom VideoCore VII (`V3D 7.1.7`) 16-QPU Metal 3D / 2D / Compute Engine (`malum-metal`):**
-  - 29 Mesa-compiled 16-QPU SIMD16 shaders (4× occupancy, 0 spills): 3D Blinn-Phong Lit, 3D Blinn-Phong Textured, 2D Bilinear BGRA8, 2D Bilinear `RGBA16Float`→sRGB, 2D 2-Plane `RGB10A8_2P_XR10`, 2D 5-Tap Liquid Glass, 2D Solid, and CSD Compute (`cs_saxpy_f32`, `cs_fill_u32`).
-  - Live hardware 3D verified on physical Raspberry Pi 5 silicon: perspective-correct bilinear texturing, Blinn-Phong specular lighting, hardware 32-bit float Z-buffer, hardware backface culling, and hardware alpha blending at **226.1 FPS (720p, 314.0 HW-FPS)** / **115.3 FPS (1080p, 138.5 HW-FPS)**.
-- [x] **Apple Metal AIR → Mesa NIR → V3D 7.1.7 Compiler (`malum-air2v3d`):** Compiles **33 / 33 (100%)** stock macOS 27 `SkyLightShaders.air64.metallib` shaders into 4× threaded V3D 7.1.7 QPU machine code with 0 spills.
+### How to read status
 
----
+Status labels are evidence classes, not aspirations:
 
-## P0 — Interactive Desktop & Hardware I/O
+| Label | Meaning |
+|---|---|
+| `[CI]` | Verified on the host by `./scripts/check.sh` (no Apple binaries needed) |
+| `[QEMU]` | Verified in the QEMU harness with a reproducible command |
+| `[HW]` | Verified on the physical Pi 5 with captured serial evidence |
+| `[WIP]` | Partially verified; the remaining acceptance test is named |
+| `[BLOCKED]` | A specific external/technical gate is documented |
+| `[UPSTREAM]` | Documented in `docs/EXECUTION-LEDGER.md`; not re-verified here |
 
-### 1. Native RP1 USB 3.0 xHCI Keyboard & Mouse HID
-- Expose BCM2712 → RP1 PCIe x4 link (`0x1f00000000`) + RP1 dual USB 3.0 xHCI controllers (`0x1f00200000` / `0x1f00300000`) via `malum-kext` so `IOUSBHostFamily` / `IOHIDFamily` drive `WindowServer` mouse & keyboard directly with zero UART intervention.
-
-### 2. Zero-Copy Hardware HDMI Double-Buffered VSync Scanout
-- Wire `malum-metal` `presentDrawable:` directly to double-buffered `1920×1080×32` HDMI scanout via VideoCore VII hardware **TFU** (`3.17–3.43 GB/s`) + mailbox virtual-offset page flip with smooth 60 Hz VSync pacing.
-
-### 3. Real Wall-Clock Time (`PCF85063` RTC + NTP)
-- Replace the read-only 1 MHz `SYS_TIMER` RTC shim with a native `PCF85063` RTC driver + automatic `timed` NTP sync once Ethernet is online.
-
----
-
-## P1 — Full Dynamic Runtime `malum-air2v3d` & Hardware UIF Textures
-
-### 4. On-Device Runtime `malum-air2v3d` Shader Compilation for Arbitrary Metal Apps & Games
-- Cross-compile `malum-air2v3d` (+ static Mesa `broadcom/compiler` + `nir`) for Darwin `arm64`/`arm64e` and invoke it directly from `-[MalumV3DMTLDevice newLibraryWithData:error:]` and `newLibraryWithSource:options:error:`.
-- Enables **arbitrary third-party Metal 3D games, WebKit/Safari, CoreImage, QuartzCore, and Apple Aerial wallpapers** to compile stock `.metallib` / AIR bitcode live into VideoCore VII 16-QPU machine code on-device with persistent disk shader caching.
-
-### 5. Full Mipmap Chains & Anisotropic Filtering on Hardware TMU UIF (Base Level Verified Live!)
-- Use VideoCore VII's hardware TFU engine to convert resident textures from linear raster to Broadcom **UIF** tiled layout and sample via V3D 7.1.7 hardware TMU bilinear/trilinear/anisotropic units (`TEXTURE_SHADER_STATE`) for maximum 3D game fill-rate and mipmapping.
+No item is marked done without a named test and its evidence location. Per
+`AGENTS.md`, "boots", "verified" and "supported" are scoped to the evidence
+class above.
 
 ---
 
-## P2 — Networking, Fast Storage & Audio
+## Track A — Reproducible install & first boot
 
-### 6. RP1 Gigabit Ethernet (`MACB`) & Wi-Fi/Bluetooth
-- Implement `IOEthernetController` in `malum-kext` for RP1 Cadence `MACB` (`0x1f00100000`) + `BCM54213PE` PHY, bringing up native `en0` DHCP/DNS/Safari/SSH, followed by CYW43455 SDIO Wi-Fi & Bluetooth.
+Reference material: `docs/INSTALL-TRACE.md` (the original static trace and its
+six open questions), `docs/TAKEOVER-PROGRESS.md` (log of everything verified
+since), `docs/MACOS-27-PI5-PORTING-GUIDE.md` (upstream recipe).
 
-### 7. BCM2712 PCIe Gen 3 NVMe Boot (`IONVMeFamily`)
-- Complete native `IONVMeFamily` bring-up over Pi 5 PCIe Gen 3 (`config.pi5.txt` already enables `dtparam=pciex1_gen=3`) for 800+ MB/s native NVMe macOS storage.
+### A1. Tooling for a bare checkout `[WIP]`
 
-### 8. HDMI Audio (`CoreAudio`)
-- Implement `IOAudioEngine` over BCM2712 HDMI audio so macOS system sounds, media playback, and games output native digital audio.
+Close the gaps that stopped the chain at a bare clone.
+
+| Item | Status | Evidence / remaining work |
+|---|---|---|
+| Flattened DeviceTree parser/serializer (`appledt.py`, `nvram.py`) | `[CI]` | Tracked with `tests/test_appledt.py`; real DT round-trips byte-identically (61,212 B) |
+| TrustCache parse/merge + external container CLI | `[CI]` | `malum-xlate/trustcache.py`, `build_trustcache.py`, `tests/test_trustcache.py` |
+| Raw APFS container → GPT image | `[CI]` | `malum-xlate/wrap_apfs_gpt.py`, `tests/test_wrap_apfs_gpt.py` |
+| Blank-media provisioner | `[CI]` | `malum-bmc/host/pi5_provision_sd.py`, `tests/test_pi5_provision_sd.py` |
+| IPSW member extraction → `vma2_raw.img` + DeviceTree | **missing as a script** | Extraction (IM4P → DER → LZFSE) was performed ad hoc; Q2/Q3 of `INSTALL-TRACE.md` are answered in prose but not executable from the tree |
+| End-to-end "IPSW → boot image" build entry point | **missing** | Today the chain is the sequence in `TAKEOVER-PROGRESS.md` §"Chain steps verified" |
+
+**Acceptance:** from a clean clone plus a user-supplied IPSW and `liblzfse`, one
+documented command produces `vma2_raw.img`, the matching DeviceTree and the
+TrustCache set; a negative test rejects an IPSW whose `SystemVersion` is not
+`26B131`.
+
+### A2. Blank-media provisioning `[WIP]`
+
+GPT layout `p1` EFI 512 MiB, `p2` Base 3 GiB, `p3` OS 160 GiB, `p4` Cryptex
+8 GiB, `p5` remainder; APFS containers written to `p2`/`p3`.
+
+- `[HW]` Card provisioned and verified (GPT, EFI contents, APFS slice heads).
+- `[HW]` Base container grown 1.72 → 3.00 GiB with `VM` + `Preboot`.
+- `[HW]` OS container grown 13.3 → 160 GiB with `VM` / `Preboot` / `Data`, and
+  `Data` populated from `/System/Library/Templates/Data`.
+- Remaining: bind `Macintosh HD` + `Data` into an APFS volume group
+  (`AppleAPFSUserClient` selector 41), make the provisioner idempotent, keep
+  dry-run as the default, and refuse non-identified target devices.
+
+**Acceptance:** a second run on a blank card reproduces the same layout and
+volume set; the volume group exists and `Data` is a member; a wrong device is
+refused before any write.
+
+### A3. Boot to BaseSystem single-user `[HW]`
+
+Pi 5 boots the packed kernel over the SDHCI driver into the BaseSystem APFS
+volume and reaches `-sh-3.2#` with the root mounted.
+
+**Acceptance:** serial log shows `mount-complete volume macOS Base System`,
+`load_init_program`, and the single-user shell; no panic in the capture.
+
+### A4. OS container root mount `[WIP]`
+
+- `[HW]` Earlier OS kernels reached `mount-complete volume Macintosh HD` and
+  `libignition` start.
+- `[HW]` After later guest read-write mounts, a boot failed at
+  `apfs_vfsop_mountroot` with `I/O error` (5). Media verified intact from the
+  host (GPT and both container superblocks read correctly); SDHCI `ro=1` was
+  ruled out because every successful OS boot also ran `ro=1`.
+- Working hypothesis: APFS needs to replay/write a checkpoint after the guest
+  read-write mounts, which a read-only mount cannot do. A `ravyn_sdhci_rw=1`
+  pack is installed on the card and is the next test.
+
+**Acceptance:** OS boot reaches `mount-complete volume Macintosh HD` and
+`libignition` again; the seral log is captured and archived.
+
+### A5. Ignition's Preboot mount `[WIP]`
+
+The path-dependent `EPERM` was root-caused to the MACF mount check, which
+evaluates the sandbox/AppleSystemPolicy `file-mount` rule (op 23).
+`malum-xlate/inject_el1_shim.py` now makes `_hook_mount_check_mount` return
+"allowed" (byte-verified prologue and op-id site).
+
+- `[QEMU]` With the patch, `mount_tmpfs` under `/System/Volumes` succeeds and
+  no `System Policy: … deny` line appears.
+- `[HW]` Not yet observed: the OS boot that carried the patch failed earlier at
+  root mount (A4), so ignition never ran.
+
+**Acceptance:** an OS boot logs
+`libignition: preboot: mounting preboot: dev = …` followed by an APFS
+`mount-complete volume Preboot` (no `failed to mount preboot: 13`).
+
+### A6. Cryptex provisioning `[BLOCKED]`
+
+The OS root has no `/usr/lib/libSystem.B.dylib`; it resolves through
+`/System/Cryptexes/OS → Preboot/Cryptexes/OS`, so the SystemOS cryptex content
+must be installed there.
+
+- `[QEMU]` The sealed `FizzB26B131.arm64eSystemCryptex` mounts read-only **as a
+  root device** (`rd=disk1s1`) and reports `mount-complete`.
+- `[HW]` `mount_apfs -o ro` (also `rdonly`, `ro,nobrowse`, and with
+  `-P`/`-M`) is refused with `EFTYPE` (79) and no `nx_mount` on a **pristine,
+  byte-verified** container. `fsck_apfs` reads the same container fine.
+- Therefore user-space installation of the real cryptex needs either the
+  mountroot path or the real `cryptexd`/`Cryptex1` validation flow.
+- Interim `[HW]`: `Preboot/Cryptexes/OS` is populated from BaseSystem's
+  `usr/lib` and `System/Library/dyld` (same `26B131` build). This unblocks dyld
+  but is not the real cryptex and must not be presented as such.
+
+**Acceptance:** the OS boot loads `libSystem` and completes the cryptex stage
+without the BaseSystem fallback, or the fallback is explicitly documented as an
+experimental bring-up shim with removal criteria.
+
+### A7. `mount-phase-1`, volume group and Data firmlinks
+
+Not started. Needs the A2 volume-group binding, `Data` mounted, and
+`apfs_boot_util`-style firmlink stitching.
+
+**Acceptance:** boot task `mount-phase-1` exits 0; `/System/Volumes/Data` is
+mounted and stitched; no `mount_by_role` failures.
+
+### A8. Graphics bring-up to the installer/desktop `[WIP upstream]`
+
+With A4–A7 passing, continue to `WindowServer` and the Installer/Aqua UI. Track
+B work (HDMI, Metal, HID) becomes relevant here.
+
+**Acceptance:** `WindowServer` runs and the Installer or desktop renders on
+HDMI, with GPU completion evidence — not a screenshot alone.
+
+### A9. Installer run and first boot of an installed OS
+
+Run the macOS Installer against the provisioned volumes, then boot the installed
+system with no BaseSystem dependency.
+
+**Acceptance:** installer completes; the installed system boots to login/desktop
+from its own volume set; install log and serial capture archived.
 
 ---
 
-## P3 — Portability Beyond Raspberry Pi 5
+## Track B — Feature milestones `[UPSTREAM]`
 
-- Generalize `malum-xlate` + `malum-kext` cleanly across standard ARMv8.2+ SBCs and non-Apple ARM64 laptops (RK3588, Snapdragon X / Oryon, NVIDIA Orin, Radxa / Orange Pi) via clean board-support manifests.
+The following is the upstream bench state as recorded in
+`docs/EXECUTION-LEDGER.md` §2B. It is reproduced here for planning continuity;
+this worktree has not re-verified it, and it assumes a macOS install already
+exists (Track A).
+
+### Reported completed
+
+- **Pure-EL1 `arm64e` → ARMv8.2-A static binary translation** (`malum-xlate`):
+  `HCR_EL2.VM = 0`, 4× Cortex-A76 SMP at native speed.
+- **Clean-room C++20 BCM2712 kernel driver suite** (`malum-kext`): SDHCI APFS
+  root, VideoCore mailbox, 1080p HDMI, `V3D 7.1.7` GPU driver.
+- **Aqua desktop** (`WindowServer`, `Finder`, `Dock`, `WallpaperAgent`).
+- **V3D 7.1.7 Metal engine** (`malum-metal`): 29 shaders, live 3D/2D/compute.
+- **AIR → NIR → V3D compiler** (`malum-air2v3d`): 33/33 SkyLight shaders.
+- **Native on-device Apple toolchain**, USB mass storage and FSKit mounts.
+
+### P0 — Interactive desktop & hardware I/O
+
+1. **Native RP1 USB 3.0 xHCI keyboard/mouse HID** — drive `WindowServer` input
+   with no UART intervention.
+2. **Zero-copy HDMI double-buffered VSync scanout** — wire `presentDrawable:`
+   to TFU + mailbox page flip at 60 Hz.
+3. **Real wall-clock time** — `PCF85063` RTC + NTP once `en0` is online.
+
+### P1 — Runtime shader compilation & UIF textures
+
+4. **On-device runtime `malum-air2v3d`** for arbitrary Metal apps/games
+   (`newLibraryWithData:` / `newLibraryWithSource:`), with disk shader cache.
+5. **Full mipmap chains and anisotropic filtering** on hardware TMU UIF.
+
+### P2 — Networking, storage, audio
+
+6. **RP1 Gigabit Ethernet + Wi-Fi/Bluetooth** — `IOEthernetController`,
+   DHCP/DNS/Safari/SSH, then CYW43455 SDIO.
+7. **BCM2712 PCIe Gen 3 NVMe boot** — `IONVMeFamily` for 800+ MB/s storage.
+8. **HDMI audio** via `IOAudioEngine`.
+
+### P3 — Portability beyond Raspberry Pi 5
+
+- Generalize `malum-xlate` + `malum-kext` across ARMv8.2+ SBCs and non-Apple
+  ARM64 laptops via board-support manifests.
+
+---
+
+## Immediate next actions
+
+1. **A4:** boot the installed `ravyn_sdhci_rw=1` OS kernel; if root mount still
+   fails with `EIO`, capture the failing APFS read under gdb on the QEMU PCIe
+   harness instead of guessing.
+2. **A5:** once A4 passes, confirm ignition's Preboot mount on hardware.
+3. **A1:** add the missing IPSW → `vma2_raw.img` / DeviceTree producer script
+   with tests, so the chain no longer depends on ad-hoc commands.
+4. **A2:** implement the APFS volume-group bind and make the provisioner
+   idempotent with dry-run defaults.
