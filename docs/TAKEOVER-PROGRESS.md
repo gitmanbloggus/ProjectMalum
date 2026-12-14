@@ -487,6 +487,32 @@ Two remaining blockers, both now precisely characterised:
       entitlement/context `launchd` has on the BaseSystem boot that it
       lacks here. A kdp stack of the hung launchd would confirm exactly
       where it blocks and is the cheapest next diagnostic.
+
+      **Prior art found in the repo's own bench patchers (next concrete
+      action):** `malum-xlate/patch_boot26_full.py` applies a patch group
+      that has never been carried into the reproducible pack pipeline and
+      that targets exactly the keystore/XART/SEAL services whose absence
+      produces "boot proceeds then blocks silently" symptoms:
+      - `AppleVPKeyStore` `_avp_late_init+0x74` (`0xfffffe00089a86a8`):
+        skip `waitForMatchingService("AppleVirtualPlatformSealedRegisters", -1)`
+      - `_hw_crypt` (`0xfffffe00089a88e0`): in-kernel AES-256-CBC instead of
+        an infinite `IOAESAccelerator` wait
+      - `_xart_seed_call+0x6c` (`0xfffffe00089a8b48`),
+        `_xart_seed_storage_call+0x6c` (`0xfffffe00089a8bdc`),
+        `_xart_seed_status_call+0x6c` (`0xfffffe00089a8c70`),
+        `_xart_locker_call+0x6c` (`0xfffffe00089a8d04`):
+        `callPlatformFunction waitForFunction 1 -> 0`
+      - `AppleVirtualPlatformXART` `initialize_key`/`load`/`save`
+        (`0xfffffe0008aad5f4`, `0xfffffe0008aad76c`, `0xfffffe0008aadac0`):
+        operate purely in RAM
+      - `AppleKeyStore::secureRoot()` (`0xfffffe00089ae008`): return false
+      These addresses are in the same `vma2` `26B131` kernelcache, so they
+      can be folded into `one_time_patches()` in `inject_el1_shim.py`
+      (with byte verification per site) rather than reusing the bench
+      patcher, which mutates a specific historical image. Also relevant:
+      patch 3j already makes root mounting work without an ARV blob, so
+      these keystore patches are the next untried lever on the
+      cryptex/ignition stage.
       Note `/usr/lib/libignition*` is not present in BaseSystem
       (`ls /usr/lib | grep -i ignit` empty) — ignition appears to live
       inside launchd itself, so source-level flag inspection is not
