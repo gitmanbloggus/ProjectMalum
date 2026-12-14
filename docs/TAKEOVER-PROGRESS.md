@@ -469,6 +469,24 @@ Two remaining blockers, both now precisely characterised:
       (a copy already exists under `System/Volumes/Preboot.orig/
       Cryptexes/OS` from the earlier stopgap), or have Preboot genuinely
       mounted there before the sniff.
+
+      **Result of pointing the symlink at the root-FS Cryptex copy:**
+      `Preboot -> Preboot.orig` was installed and verified
+      (`/System/Volumes/Preboot/Cryptexes/OS` resolves to `System usr`).
+      The next OS boot behaves identically to the `/Volumes` variant:
+      `preboot: failed to open preboot mount point: 0`, then
+      `cryptex1 sniff: detecting cryptex1 directory`, then **hang** (no
+      panic, blank display, no further serial output). Having files at the
+      path is therefore not sufficient — the sniff evidently expects the
+      Preboot **volume** to be mounted there, not a directory in the root
+      filesystem.
+      Converging conclusion for the next session: the mount itself must
+      happen, and it must happen from a context the restricted-path check
+      allows. The two viable routes are (a) mount Preboot from kernel
+      context before launchd runs (pi5 kext, `vfs_mount`), or (b) find the
+      entitlement/context `launchd` has on the BaseSystem boot that it
+      lacks here. A kdp stack of the hung launchd would confirm exactly
+      where it blocks and is the cheapest next diagnostic.
       Note `/usr/lib/libignition*` is not present in BaseSystem
       (`ls /usr/lib | grep -i ignit` empty) — ignition appears to live
       inside launchd itself, so source-level flag inspection is not
