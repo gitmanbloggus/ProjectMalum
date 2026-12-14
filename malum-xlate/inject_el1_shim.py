@@ -301,20 +301,17 @@ def one_time_patches(kc: bytearray) -> None:
     wr32(kc, VA_HOOK_MOUNT, 0x52800000)      # mov w0, #0
     wr32(kc, VA_HOOK_MOUNT + 4, 0xD65F03C0)  # ret
 
-    # Rooting via /chosen boot-uuid (ignition's volume-group UUID): IOUUIDMatching()
-    # requires BOTH the "IOBSD" and "boot-uuid-media" resources on IOResources. On
-    # this port the IOBSD resource is not present when IOFindBSDRoot runs ("!BSD"
-    # on every boot), so the match times out and XNU reboots into recovery. Relax
-    # the serialized match to require only "boot-uuid-media", which APFS publishes.
-    VA_BOOT_UUID_MATCH = 0xFFFFFE00070D6064
-    old_match = b"{'IOProviderClass' = 'IOResources';'IOResourceMatch' = ('IOBSD', 'boot-uuid-media');}\x00"
-    new_match = b"{'IOProviderClass' = 'IOResources';'IOResourceMatch' = ('boot-uuid-media');}\x00"
-    m_off = off(VA_BOOT_UUID_MATCH)
-    if bytes(kc[m_off:m_off + len(old_match)]) != old_match:
-        raise RuntimeError(f"unexpected IOUUIDMatching literal at {VA_BOOT_UUID_MATCH:#x}")
-    if len(new_match) > len(old_match):
-        raise RuntimeError("replacement match string is longer than the original")
-    kc[m_off:m_off + len(old_match)] = new_match.ljust(len(old_match), b"\x00")
+    # Root selection: when /chosen/boot-uuid is present XNU roots via the
+    # boot-uuid-media IOResources match, which is never satisfied on this port
+    # (the IOBSD resource is absent at IOFindBSDRoot time; the wait times out).
+    # Ignition still needs /chosen/boot-uuid (it reads it as its volume-group
+    # UUID), so rename only the kernel's property-name literal: XNU ignores the
+    # property and roots via rd=..., while userspace reads the DT value intact.
+    VA_BOOT_UUID_LIT = 0xFFFFFE00070D610E
+    lit_off = off(VA_BOOT_UUID_LIT)
+    if bytes(kc[lit_off:lit_off + 10]) != b"boot-uuid\x00":
+        raise RuntimeError(f"unexpected boot-uuid literal at {VA_BOOT_UUID_LIT:#x}")
+    kc[lit_off:lit_off + 10] = b"boot-uuix\x00"
 
 
 def main() -> None:

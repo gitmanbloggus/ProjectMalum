@@ -935,8 +935,15 @@ resources on `IOResources` (`IOResourcesMatchPropertyTable`). On this port the
 `BSD_BOOTFAIL_MEDIA_MISSING` path (NVRAM write + recovery reboot). APFS did
 publish `boot-uuid-media=disk2s1`, so only the `IOBSD` requirement blocks it.
 
-`inject_el1_shim.one_time_patches()` now rewrites the serialized match literal
-at `0xfffffe00070d6064` from
-`('IOBSD', 'boot-uuid-media')` to `('boot-uuid-media')` (byte-verified).
-Rebuilt kernelcache, repacked `kernel_2712_os_pb3.img` (sha `bb3381a1...`) with
-`--preboot-uuid 5BCAC442-F60A-476A-9EA2-B4C6CC541280`; staged for the next boot.
+Relaxing the serialized match literal from
+`('IOBSD', 'boot-uuid-media')` to `('boot-uuid-media')` (`pb3`) did **not**
+help: APFS still logged `publishing boot-uuid-media=disk3s1` and the wait
+still timed out (NVRAM `missing-boot-media`). The IOResources resource match
+itself does not fire on this port.
+
+Instead, XNU's property-name literal used by IOFindBSDRoot for
+`getProperty("boot-uuid")` at `0xfffffe00070d610e` is now renamed to
+`boot-uuix` in `one_time_patches()`. XNU therefore ignores `/chosen/boot-uuid`
+and roots via `rd=disk0s3` as before, while userspace ignition still reads the
+intact DT `/chosen/boot-uuid` (the volume-group UUID). Repacked
+`kernel_2712_os_pb4.img` (sha `721c4068...`) and staged.
