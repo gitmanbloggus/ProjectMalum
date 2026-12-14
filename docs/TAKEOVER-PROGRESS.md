@@ -421,6 +421,31 @@ Two remaining blockers, both now precisely characterised:
       `kernel_2712_su_tc.img`, and `grow_tool`. Boot behaviour: OS local
       boot reaches ignition, logs `preboot: failed to mount preboot: 13`,
       then hangs with a blank HDMI display (no panic, no reboot).
+
+      **Comparison with the repo's own working recipe** (porting guide
+      milestone 11) narrows what is still missing:
+      - Guide: `Preboot` `-R b`, `VM` `-R v`, `Data` `-R d` **populated
+        from Apple's `/System/Library/Templates/Data`**, and `Macintosh HD`
+        (System) + `Data` **bound into an APFS Volume Group via
+        `AppleAPFSUserClient` selector 41**, after which `launchd` mounted
+        `/System/Volumes/Preboot` and `apfs_boot_util` stitched
+        `/System/Volumes/Data`.
+      - Ours: roles are correct (`role` field at `0x3C4` reads 1 = System
+        for both the OS root and the BaseSystem volume, verified on the
+        shipped images), but **Data is empty and no volume group is
+        bound**.
+      - Ordering hypothesis for the EPERM: `SF_RESTRICTED` on `/System`
+        must not yet be in force when the boot process mounts Preboot. In
+        the BaseSystem boot, launchd's mount succeeded; on the OS root it
+        does not. If the flag is applied by the boot process itself, a
+        root volume mounted without a seal authenticator (our case: the
+        log shows `could not retrieve system-volume-auth-blob`) may get
+        the restricted flags earlier, which would explain the asymmetry.
+      Next actions: (a) populate Data from
+      `/System/Library/Templates/Data` and bind the volume group
+      (selector 41 via `apfs_grow`-style tooling), then retry; (b) if the
+      EPERM persists, mount Preboot from kernel context before launchd
+      starts, which sidesteps the ordering question entirely.
       Note `/usr/lib/libignition*` is not present in BaseSystem
       (`ls /usr/lib | grep -i ignit` empty) — ignition appears to live
       inside launchd itself, so source-level flag inspection is not
