@@ -913,3 +913,30 @@ property for non-ramdisk boots. OS kernel `kernel_2712_os_pb.img`
 (sha `35011274...`) was packed with
 `--preboot-uuid 5BCAC442-F60A-476A-9EA2-B4C6CC541280` and installed for the
 next boot.
+
+### 2026-12-14: `boot-uuid` rooting requires patching IOUUIDMatching
+
+With `/chosen/boot-uuid` set (the same UUID as `apfs-preboot-uuid`), XNU
+switches root selection from `rd=disk0s3` to boot-uuid matching:
+
+```
+rooting via boot-uuid from /chosen: 5BCAC442-F60A-476A-9EA2-B4C6CC541280
+!BSD
+Waiting on <dict ... IOResources ... IOResourceMatch = ('IOBSD', 'boot-uuid-media')>
+AppleFileSystemDriver: using apfs-preboot-uuid
+AppleFileSystemDriver: publishing boot-uuid-media=disk2s1 (Macintosh HD)
+... nvram write boot-picker-bringup-reason (18 bytes = missing-boot-media)
+```
+
+`IOUUIDMatching()` in XNU requires BOTH the `IOBSD` and `boot-uuid-media`
+resources on `IOResources` (`IOResourcesMatchPropertyTable`). On this port the
+`IOBSD` resource is never present when `IOFindBSDRoot` runs — every boot logs
+`!BSD` after the 30 s wait — so the boot-uuid match times out and XNU takes the
+`BSD_BOOTFAIL_MEDIA_MISSING` path (NVRAM write + recovery reboot). APFS did
+publish `boot-uuid-media=disk2s1`, so only the `IOBSD` requirement blocks it.
+
+`inject_el1_shim.one_time_patches()` now rewrites the serialized match literal
+at `0xfffffe00070d6064` from
+`('IOBSD', 'boot-uuid-media')` to `('boot-uuid-media')` (byte-verified).
+Rebuilt kernelcache, repacked `kernel_2712_os_pb3.img` (sha `bb3381a1...`) with
+`--preboot-uuid 5BCAC442-F60A-476A-9EA2-B4C6CC541280`; staged for the next boot.

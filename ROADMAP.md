@@ -140,10 +140,12 @@ Upstream's `malum-xlate/apfs_grow.c` implements the bind (`vgadd`, selector 41)
 and is built/signed for the next BaseSystem SU session.
 
 Progress: System+Data are bound (`VolGroupUUID = 5BCAC442-...`, confirmed in
-`ioreg`) and `<OS Preboot>/5BCAC442-...` exists. Ignition still reported the
-preboot group directory missing because its config field `volume group uuid`
-came from DT `/chosen/apfs-preboot-uuid`, which was zero; `malum_pack.py` now
-has `--preboot-uuid` and the next OS boot carries the group UUID there.
+`ioreg`) and `<OS Preboot>/5BCAC442-...` exists. Ignition still reported the preboot group directory missing because its config
+field `volume group uuid` came from DT `/chosen/boot-uuid`, which was zero
+(`--preboot-uuid` now fills it, but that also switches XNU to boot-uuid
+rooting, which needs the `IOBSD` IOResources resource that never exists at
+IOFindBSDRoot time on this port; the one-time patches now relax the serialized
+IOUUIDMatching literal to require only `boot-uuid-media`).
 Still to do: verify ignition passes the group directory, then let
 `mount-phase-1` mount Data and stitch the firmlinks.
 
