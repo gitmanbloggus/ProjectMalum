@@ -405,6 +405,22 @@ Two remaining blockers, both now precisely characterised:
       already mounted (it tolerates `EALREADY` differently than EPERM —
       worth testing); (3) neutralise the restricted-flag denial for the
       Preboot target specifically.
+
+      **OS-root single-user remains unusable:** with the same root-FS
+      Cryptex copy, the `-s` (OS SU) boot still panics with
+      `Library not loaded: /usr/lib/libSystem.B.dylib`. SU resolves that
+      path literally, whereas the normal local boot resolves it through
+      `System/Cryptexes/OS -> ../../System/Volumes/Preboot/Cryptexes/OS`
+      into our copy. So only the local (non-SU) boot gets past dyld, and
+      the remaining work must happen without an OS-root shell.
+
+      State of the card at end of session: Base 3 GiB container with
+      VM+Preboot; OS 160 GiB container with VM/Preboot/Data; OS root
+      filesystem contains the Cryptex stopgap copy; EFI holds
+      `kernel_2712.img` (OS-SU variant at the end), `kernel_2712_os.img`,
+      `kernel_2712_su_tc.img`, and `grow_tool`. Boot behaviour: OS local
+      boot reaches ignition, logs `preboot: failed to mount preboot: 13`,
+      then hangs with a blank HDMI display (no panic, no reboot).
       Note `/usr/lib/libignition*` is not present in BaseSystem
       (`ls /usr/lib | grep -i ignit` empty) — ignition appears to live
       inside launchd itself, so source-level flag inspection is not
