@@ -996,3 +996,48 @@ Image4: payload evaluation: failed: -1, 18
 
 `environmentEvaluatePayloadWithContext` (0xfffffe0009957968) is patched to
 return success as well (`kernel_2712_os_pb7.img`, sha `02d0a3b7...`).
+
+### 2026-12-14: fsck panic root cause — `chflags -R 0` cleared UF_COMPRESSED
+
+After the cryptex1 graft succeeded and launchd started, the `fsck` boot task
+panicked the kernel:
+
+```
+AMFI: Launch Constraint Violation (not enforcing) ... /sbin/fsck
+error attempting to exec /sbin/fsck_apfs
+pid 2 exited -- no exit reason available -- (signal 0, exit 8)
+panic(cpu 0 caller ...): fsck[2] exited -- no exit reason available -- (signal 0, exit status 8 )
+```
+
+This was **not** a bad copy or an fsck volume failure. In the earlier
+BaseSystem SU flag experiment, `pi5_chflags.py` ran
+`chflags -R 0 /Volumes/System` — where `/Volumes/System` was the OS root's
+`/System` directory, not the mountpoint — on the OS root mounted at `/Volumes`.
+That recursively cleared `UF_COMPRESSED` and `SF_RESTRICTED` from the OS
+root's `/System` tree (494,110 entries by the pristine `7z -slt` listing).
+`fsck_apfs` (and ~146k other files under `/System`) are stored with the
+`com.apple.decmpfs` xattr and a `com.apple.ResourceFork`; without
+`UF_COMPRESSED`, XNU's decmpfs path treats them as uncompressed, reports
+inode size 0, returns no data on read, and `exec` fails with ENOEXEC. The
+`fsck` wrapper prints `error attempting to exec /sbin/fsck_apfs` and exits 8.
+
+Verified in BaseSystem SU against the card: before repair,
+`ls -lO@ fsck_apfs` showed `-rwxr-xr-x@ ... 0` with `com.apple.ResourceFork
+869959` and `com.apple.decmpfs 16`; `md5` was the empty-file hash. The xattr
+header matched the pristine raw image byte-for-byte (`fpmc`, type 8,
+uncompressed size 0x1ac7c0), so the file data was intact.
+
+Repair (in BaseSystem SU with the OS root mounted RW): a Perl script walked
+`/Volumes/os/System` with `opendir`/`readdir`/`lstat`, used
+`syscall(234, path, "com.apple.decmpfs", ...)` to detect compressed files and
+`syscall(34, path, flags)` (`chflags`) to set `SF_RESTRICTED` plus
+`UF_COMPRESSED` for compressed files, skipping symlinks and the
+`/System/Library/Templates/Data` subtree (originally largely unrestricted).
+Result: `total=461668 compressed=123685 errors=0`. (A custom Mach-O helper
+could not be used — AMFI rejects ad-hoc code as non-platform; `/usr/bin/perl`
+is trusted and `syscall` works.) After unmount/remount:
+`fsck_apfs` is 1,755,072 bytes, flags `restricted,compressed`,
+MD5 `d7ace4df820956afa958bf28acd3a41d` (matches pristine raw), and executing
+it prints its usage. Temporary helper files removed; OS root unmounted
+cleanly. `kernel_2712_os_pb7.img` (`02d0a3b7...`) re-installed for the next
+OS boot.
