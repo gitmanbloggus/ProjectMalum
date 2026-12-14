@@ -1041,3 +1041,47 @@ MD5 `d7ace4df820956afa958bf28acd3a41d` (matches pristine raw), and executing
 it prints its usage. Temporary helper files removed; OS root unmounted
 cleanly. `kernel_2712_os_pb7.img` (`02d0a3b7...`) re-installed for the next
 OS boot.
+
+### 2026-12-14: `mount-phase-1` demands an Apple iSC container with xART
+
+With fsck fixed, the OS boot (`pb7`, `02d0a3b7...`) passes fsck
+(`QUICKCHECK ONLY; FILESYSTEM CLEAN`) and launchd runs `mount-phase-1`
+(`/System/Library/Filesystems/apfs.fs/Contents/Resources/apfs_boot_util`).
+It mounts VM (`disk3s2`), sees Preboot already mounted, ignores the missing
+Update volume (`role 0xc0`, errno 93), then fails fatally at xART:
+
+```
+get_apfs_node:351: Timed out waiting for node with role 5 on 69646961-6700-11AA-AA11-00306543ECAC
+mount_by_role:409: failed to get path for role 256 on iSC: No such file or directory
+mount_phase_one:1924: xART volume mount failed - error 49154 (errno 2)
+launchd: (mount-phase-1) <Error>: exited due to SIGABRT
+... Boot task failed: mount-phase-1 - exited due to SIGABRT
+panic: userspace panic: boot task failure: mount-phase-1
+```
+
+`69646961-6700-11AA-AA11-00306543ECAC` is the Apple APFS Pre-Boot (iSC)
+GPT type (`sgdisk` names it `Apple APFS Pre-Boot`). macOS 27's
+`apfs_boot_util` always looks up the xART (role 0x100) and iSCPreboot
+volumes on that partition type; deleting DT `has-xart` no longer skips
+it. Our card had no iSC partition (p5 was an empty scratch HFS+ carrier).
+
+Fix on hardware (BaseSystem SU):
+- Changed p5's GPT type to `69646961-6700-11AA-AA11-00306543ECAC`
+  (`sgdisk --typecode=5:...`; verified raw GPT bytes `61 69 64 69 00 67
+  aa 11 aa 11 00 30 65 43 ec ac`).
+- `newfs_apfs -C /dev/rdisk0s5` created container `disk4`.
+- `newfs_apfs -A -v iSCPreboot -R b /dev/rdisk4` created `disk4s1`
+  (Preboot role).
+- Stock `newfs_apfs -A -v xART -R x` failed with
+  `newfs_apfs: not allowed to create volume with role 256`: its userspace
+  `csops(pid, CS_OPS_DER_ENTITLEMENTS_BLOB=7, ...)` check did not accept
+  its own `com.apple.private.apfs.xart` entitlement in this SU
+  environment. A tmpfs copy of the Apple binary with only the single
+  branch at VA `0x100004cb4` (`b.ne` past the role==0x100 entitlement
+  block -> unconditional `b`) created `disk4s2` xART. The copy kept the
+  original CodeDirectory/CDHash (page validation is already relaxed by the
+  existing kernel patch); removal criterion: proper entitlement handling /
+  restore Apple-signed newfs_apfs.
+- Hardware role 0x200 is rejected by `newfs_apfs` on this plain container
+  (`Volume role 0x200 is not supported in container`); the Big Sur archive
+  notes iSC Hardware absence is tolerated.
