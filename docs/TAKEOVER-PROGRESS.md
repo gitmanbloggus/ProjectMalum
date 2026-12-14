@@ -691,3 +691,31 @@ Next session: install `kernel_2712_su_mp.img`, run
 `pi5_cryptex_install.py ... ` (probe), then `--copy`; install
 `kernel_2712_os_mp.img` and check whether ignition now mounts
 `/System/Volumes/Preboot` and advances past `cryptex1 sniff`.
+
+### 2026-12-14: sealed SystemOS accepts a read-only mount (verified)
+
+`boot_vma2_pcie.py` (which does probe virtio-blk-pci, unlike the RAMDisk DT)
+with the cryptex container GPT-wrapped (`wrap_apfs_gpt.py`) and used as
+`rd=disk1s1` mounts the sealed volume read-only:
+
+```
+BSD root: disk1s1
+apfs_vfsop_mountroot: apfs: mountroot called!
+disk1s1 mounting volume FizzB26B131.arm64eSystemCryptex
+disk1s1 mount-complete volume FizzB26B131.arm64eSystemCryptex
+panic: Process 1 exec of /sbin/launchd failed, errno 2
+```
+
+The panic is expected (the cryptex contains no init). The important part:
+with the read-only root-hash bypass (patch 3j), the sealed check accepts a
+**read-only** mount, so `mount_apfs -o ro` of the card's Cryptex partition
+should succeed and `cp -R` then yields the real, decmpfs-decoded content —
+no host-side decmpfs work needed.
+
+Harness notes for that run: it needs `ipxe-qemu` (for `efi-virtio.rom`) in
+the container, and its `--trustcache` argument must be a **single unwrapped
+module** (`tc_module0.bin`, extracted from the packed multi-module
+container), because the script prepends the external 8-byte header itself.
+`--extra-args` must be passed as `--extra-args=-s` (a bare `-s` is parsed
+as an option), and the cryptex-as-root boot needs ~150 s of TCG before it
+reaches mountroot.
