@@ -177,9 +177,12 @@ exists (Track A).
 - **AIR → NIR → V3D compiler** (`malum-air2v3d`): 33/33 SkyLight shaders.
 - **Native on-device Apple toolchain**, USB mass storage and FSKit mounts.
 - **RP1 USB 3.0 xHCI + HID:** both controllers online, hub enumeration logged
-  (`05e3:0608`, class 9, 4 downstream ports), and attached devices initialise
-  and are usable on plug-in (bench-owner report; downstream classes/stress not
-  yet captured).
+  (`05e3:0608`, class 9, 4 downstream ports — the Pi 5's 2× USB 3.0 + 2× USB 2.0
+  ports), and attached devices initialise and are usable on plug-in
+  (bench-owner report; downstream classes/stress not yet captured).
+- **RP1 Cadence GEM Gigabit Ethernet:** `en0` link/PHY and the hardware-checksum
+  data path are verified from the first bring-up (ledger §2B: 920.5 Mbps RX /
+  864.9 Mbps TX, 127.8 µs p50 RTT, 0% loss).
 
 ### P0 — Interactive desktop & hardware I/O
 
@@ -198,8 +201,10 @@ exists (Track A).
 
 ### P2 — Networking, storage, audio
 
-6. **RP1 Gigabit Ethernet + Wi-Fi/Bluetooth** — `IOEthernetController`,
-   DHCP/DNS/Safari/SSH, then CYW43455 SDIO.
+6. **Ethernet activation + Wi-Fi/Bluetooth** — the GbE controller/link is
+   already verified (above); wire `IONetworkController` interface-up so
+   `configd` acquires a DHCP lease without manual `ifconfig en0 up`, then
+   CYW43455 SDIO Wi-Fi/Bluetooth.
 7. **BCM2712 PCIe Gen 3 NVMe boot** — `IONVMeFamily` for 800+ MB/s storage.
 8. **HDMI audio** via `IOAudioEngine`.
 
