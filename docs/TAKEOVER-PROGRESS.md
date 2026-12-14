@@ -513,6 +513,24 @@ Two remaining blockers, both now precisely characterised:
       patch 3j already makes root mounting work without an ARV blob, so
       these keystore patches are the next untried lever on the
       cryptex/ignition stage.
+
+      **Result: keystore/XART patches applied — sniff hang unchanged.**
+      The patch group (minus the `_hw_crypt` AES body, which needs the
+      corecrypto routine addresses) is now part of
+      `inject_el1_shim.one_time_patches()` with per-site byte
+      verification: `_avp_late_init+0x74` skip-SealedRegisters-wait,
+      four xART `waitForFunction 1 -> 0` sites, three
+      `AppleVirtualPlatformXART` method prologues -> `ret`, and
+      `AppleKeyStore::secureRoot+4` -> `mov w0,#0; ret`. The repacked
+      kernel (`kernel_2712_os_ks.img`) boots identically:
+      `preboot: failed to open preboot mount point: 0`, then
+      `cryptex1 sniff: detecting cryptex1 directory`, then hang. So the
+      silent block is **not** in the keystore/XART/secureRoot path.
+      Remaining suspect: the sniff itself waiting on the mounted Preboot
+      volume (or an XPC service that only exists after a successful
+      preboot mount). The next step is a kdp stack of the hung launchd;
+      the keystore patches stay in the pipeline because they are correct
+      for this platform and were required by the maintainer's bench boots.
       Note `/usr/lib/libignition*` is not present in BaseSystem
       (`ls /usr/lib | grep -i ignit` empty) — ignition appears to live
       inside launchd itself, so source-level flag inspection is not

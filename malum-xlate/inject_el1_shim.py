@@ -258,6 +258,33 @@ def one_time_patches(kc: bytearray) -> None:
     patch(0xFFFFFE000A474EDC, 0x940D1D9F, (0xD503201F,))
     patch(0xFFFFFE000A475128, 0x35004168, (0xD503201F,))
 
+    # --- AppleVPKeyStore / XART / AppleKeyStore (ported from patch_boot26_full.py, bench-only
+    #     patcher). Without these, userspace boot blocks forever waiting on keystore/SEAL/XART
+    #     services that do not exist on non-Apple silicon; the symptom is a silent hang with no
+    #     panic after ignition starts (e.g. at "cryptex1 sniff"). Every site is byte-verified.
+    # _avp_late_init+0x74: skip waitForMatchingService("AppleVirtualPlatformSealedRegisters", -1)
+    VA_LATE_INIT = 0xFFFFFE00089A86A8
+    VA_LATE_INIT_EPILOGUE = 0xFFFFFE00089A878C
+    if rd32(kc, VA_LATE_INIT) != 0xF0FF52A0:
+        raise RuntimeError(f"unexpected _avp_late_init instruction at {VA_LATE_INIT:#x}")
+    wr32(kc, VA_LATE_INIT, enc_b(VA_LATE_INIT, VA_LATE_INIT_EPILOGUE))
+    # xART callPlatformFunction(..., waitForFunction = TRUE) -> FALSE at four call sites
+    for va in (0xFFFFFE00089A8B48, 0xFFFFFE00089A8BDC, 0xFFFFFE00089A8C70, 0xFFFFFE00089A8D04):
+        if rd32(kc, va) != 0x52800022:
+            raise RuntimeError(f"unexpected xART waitForFunction site at {va:#x}")
+        wr32(kc, va, 0x52800002)
+    # AppleVirtualPlatformXART initialize_key / load / save: pacibsp -> ret (operate purely in RAM)
+    for va in (0xFFFFFE0008AAD5F4, 0xFFFFFE0008AAD76C, 0xFFFFFE0008AADAC0):
+        if rd32(kc, va) != 0xD503237F:
+            raise RuntimeError(f"unexpected XART method prologue at {va:#x}")
+        wr32(kc, va, 0xD65F03C0)
+    # AppleKeyStore::secureRoot+4: return false (skip blocking SecureRootName callback wait)
+    VA_SECURE_ROOT = 0xFFFFFE00089AE00C
+    if (rd32(kc, VA_SECURE_ROOT), rd32(kc, VA_SECURE_ROOT + 4)) != (0xD503237F, 0xA9BD57F6):
+        raise RuntimeError(f"unexpected AppleKeyStore::secureRoot at {VA_SECURE_ROOT:#x}")
+    wr32(kc, VA_SECURE_ROOT, 0x52800000)      # mov w0, #0
+    wr32(kc, VA_SECURE_ROOT + 4, 0xD65F03C0)  # ret
+
 
 def main() -> None:
     work_default = Path(os.environ.get("MALUM_WORK_DIR", "build/work"))
