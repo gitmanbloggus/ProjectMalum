@@ -3,6 +3,13 @@
 
 #include <stdint.h>
 
+namespace ravyn::fan {
+/* Pi 5 fan header: RP1 PWM1 channel 3 on GPIO45 (needs RP1 BAR1, i.e. after Ethernet). */
+bool init() noexcept;
+/* Called by the thermal watchdog with the die temperature; applies the fan curve. */
+void update(uint32_t temp_millic) noexcept;
+} // namespace ravyn::fan
+
 namespace ravyn::mbox {
 
 /* Clock IDs defined by Raspberry Pi firmware Property Mailbox protocol */
@@ -65,6 +72,8 @@ bool blank_screen(bool blank) noexcept;
 uint32_t get_num_displays() noexcept;
 bool set_display_num(uint32_t display_id) noexcept;
 bool get_edid_block(uint32_t block_num, uint8_t out_block[128]) noexcept;
+/* Firmware display id the EDID came from via the per-display tag, or 0xffffffff (legacy tag / none). */
+uint32_t edid_display_id() noexcept;
 bool parse_edid_preferred_mode(const uint8_t edid[128], EdidMode &out) noexcept;
 
 bool set_clock_state(uint32_t clk_id, uint32_t state) noexcept;
@@ -75,6 +84,8 @@ bool get_clock_measured(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_temperature(uint32_t *out_millic) noexcept;
 bool get_rtc_reg(uint32_t reg_id, uint32_t *out_val) noexcept;
 bool set_rtc_reg(uint32_t reg_id, uint32_t val) noexcept;
+/* GET_BOARD_MAC_ADDRESS (0x00010003): the board's base (Ethernet) MAC from OTP. */
+bool get_board_mac(uint8_t out_mac[6]) noexcept;
 
 uint32_t v3d_target_hz() noexcept;
 void query_telemetry(Telemetry &out) noexcept;
