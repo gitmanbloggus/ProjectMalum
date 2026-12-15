@@ -17,6 +17,7 @@ import argparse
 import os
 import struct
 import subprocess
+import tempfile
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent
@@ -42,6 +43,93 @@ EOIR_VA, EOIR_ORIG = 0xFFFFFE000A0A81D0, 0xD518C834  # sleh_fiq: msr icc_eoir0_e
 IRQ_VA, IRQ_ORIG = 0xFFFFFE000A0A7E38, 0xD0005EA8  # sleh_irq
 INIT_DIST_VA = 0xFFFFFE0007FB06CC  # AppleARMGICv2::initSharedInterface + 4
 INIT_CPU_VA = 0xFFFFFE0007FB0730  # AppleARMGICv2::initBankedInterface + 4
+
+# AppleVPKeyStore::_hw_crypt: replaced with a clean-room corecrypto AES-256-CBC body so
+# keystore users (powerd, loginwindow) do not block forever on the absent IOAESAccelerator.
+VA_HW_CRYPT = 0xFFFFFE00089A88E0
+SZ_HW_CRYPT = 0x1E0
+VA_AES_ENC_KEY256 = 0xFFFFFE000A6B6C30
+VA_AES_DEC_KEY256 = 0xFFFFFE000A6B6CC4
+VA_AES_ENC_CBC = 0xFFFFFE000A6B6850
+VA_AES_DEC_CBC = 0xFFFFFE000A6B69F0
+
+ASM_HW_CRYPT = r"""
+.text
+.global _hw_crypt
+_hw_crypt:
+    bti     c
+    pacibsp
+    tst     w4, #0xf
+    b.eq    1f
+    mov     w0, #0
+    ret
+1:
+    cbnz    w4, 2f
+    mov     w0, #1
+    ret
+2:
+    sub     sp, sp, #0x180
+    stp     x21, x22, [sp, #0x150]
+    stp     x19, x20, [sp, #0x160]
+    stp     x29, x30, [sp, #0x170]
+    add     x29, sp, #0x170
+
+    mov     w19, w0
+    cmp     w19, #0
+    csel    x20, x2, x3, ne
+    csel    x21, x3, x2, ne
+    lsr     w22, w4, #4
+
+    stp     xzr, xzr, [sp, #0x140]
+    cbz     x1, 3f
+    ldp     x8, x9, [x1]
+    stp     x8, x9, [sp, #0x140]
+3:
+    adr     x0, uid_key
+    mov     x1, sp
+    cbz     w19, do_decrypt
+
+do_encrypt:
+.global bl_enc_key
+bl_enc_key:
+    nop
+    mov     x0, x20
+    add     x1, sp, #0x140
+    mov     w2, w22
+    mov     x3, x21
+    mov     x4, sp
+.global bl_enc_cbc
+bl_enc_cbc:
+    nop
+    b       done
+
+do_decrypt:
+.global bl_dec_key
+bl_dec_key:
+    nop
+    mov     x0, x20
+    add     x1, sp, #0x140
+    mov     w2, w22
+    mov     x3, x21
+    mov     x4, sp
+.global bl_dec_cbc
+bl_dec_cbc:
+    nop
+
+done:
+    cmp     w0, #0
+    cset    w0, eq
+
+    ldp     x29, x30, [sp, #0x170]
+    ldp     x19, x20, [sp, #0x160]
+    ldp     x21, x22, [sp, #0x150]
+    add     sp, sp, #0x180
+    ret
+
+    .balign 16
+uid_key:
+    .ascii  "RavynOS-Pi5-BCM2712-AKS-UID-Key!"
+"""
 
 
 def off(va: int) -> int:
@@ -134,6 +222,42 @@ SECTIONS {{
     if not shim or tramp_end > SHIM_VA + SHIM_REGION:
         raise RuntimeError(f"shim ({len(shim)} B) plus trampolines does not fit in {SHIM_REGION:#x} B")
     return shim, syms
+
+
+def assemble_hw_crypt() -> bytes:
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        s_path = td_path / "hw_crypt.S"
+        o_path = td_path / "hw_crypt.o"
+        b_path = td_path / "hw_crypt.bin"
+        s_path.write_text(ASM_HW_CRYPT)
+        subprocess.run(["aarch64-linux-gnu-as", "-march=armv8.5-a", str(s_path), "-o", str(o_path)], check=True)
+        subprocess.run(
+            ["aarch64-linux-gnu-objcopy", "-O", "binary", "-j", ".text", str(o_path), str(b_path)],
+            check=True,
+        )
+        syms: dict[str, int] = {}
+        nm_out = subprocess.run(
+            ["aarch64-linux-gnu-nm", str(o_path)], capture_output=True, text=True, check=True
+        ).stdout
+        for line in nm_out.splitlines():
+            parts = line.split()
+            if len(parts) == 3:
+                syms[parts[2]] = int(parts[0], 16)
+        code = bytearray(b_path.read_bytes())
+    if len(code) > SZ_HW_CRYPT:
+        raise RuntimeError(f"_hw_crypt replacement ({len(code)} B) exceeds {SZ_HW_CRYPT:#x} B slot")
+    for sym, target in (
+        ("bl_enc_key", VA_AES_ENC_KEY256),
+        ("bl_enc_cbc", VA_AES_ENC_CBC),
+        ("bl_dec_key", VA_AES_DEC_KEY256),
+        ("bl_dec_cbc", VA_AES_DEC_CBC),
+    ):
+        pos = syms[sym]
+        struct.pack_into("<I", code, pos, enc_bl(VA_HW_CRYPT + pos, target))
+    while len(code) < SZ_HW_CRYPT:
+        code += struct.pack("<I", 0xD503201F)
+    return bytes(code)
 
 
 def hook_block(syms: dict[str, int]) -> list[int]:
@@ -284,6 +408,11 @@ def one_time_patches(kc: bytearray) -> None:
         raise RuntimeError(f"unexpected AppleKeyStore::secureRoot at {VA_SECURE_ROOT:#x}")
     wr32(kc, VA_SECURE_ROOT, 0x52800000)      # mov w0, #0
     wr32(kc, VA_SECURE_ROOT + 4, 0xD65F03C0)  # ret
+    # _hw_crypt: clean-room AES-256-CBC via corecrypto instead of waiting on IOAESAccelerator.
+    if tuple(rd32(kc, VA_HW_CRYPT + i * 4) for i in range(3)) != (0xD503245F, 0xD503237F, 0xD102C3FF):
+        raise RuntimeError(f"unexpected _hw_crypt prologue at {VA_HW_CRYPT:#x}")
+    hw_crypt = assemble_hw_crypt()
+    kc[off(VA_HW_CRYPT):off(VA_HW_CRYPT) + len(hw_crypt)] = hw_crypt
 
     # Allow mount(2) under protected system paths. libignition (pid 1) mounts
     # /System/Volumes/Preboot before the rest of the boot; the sandbox "System

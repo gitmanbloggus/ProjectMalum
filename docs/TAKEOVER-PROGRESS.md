@@ -1119,3 +1119,123 @@ packed `kernel_2712_os_pb8.img` (`45657b45...`) and staged it. This is a
 bring-up workaround; removal criterion is running corecrypto pages
 unmodified during POST (FIPS exclusion/promotion) or patching the
 userland code hash alongside the kernel one.
+
+### 2026-12-14: Metal plugin trusted, powerd/loginwindow unblocked, GUI/framebuffer reached; USB HID pending
+
+Brought-up status on physical Pi 5 (OS boot, `kernel_os.img`):
+
+- **Metal plugin load fixed:** `WindowServer` was not loading
+  `RavynV3DMetal.bundle` because AMFI rejected its code signature
+  (`Unrecoverable CT signature issue`) after file permissions were fixed.
+  Root cause was missing bundle CDHashes in the kernel TrustCache. Rebuilt
+  both SU and OS images with the current bundle's two slice CDHashes
+  (`fea4a39b11dc4489513846f6b6593745140c5aeb`,
+  `c7bbb334b366654772deb78823033d84aadc84e5`) injected via
+  `malum_pack.py --extra-cdhashes`, preserving the Ethernet net2 kext,
+  boot arguments, preboot UUID and deterministic DT seed. Result:
+  `AMFI` accepts the plugin, `RavynV3DMetal` loads in `WindowServer`,
+  logs `V3D 7.1.7 HW 16-QPU 3D/2D ENGINE ONLINE!` and
+  `Metal compositor activated.`, and `WindowServer` stays alive with the
+  normal `server_loop` instead of blocking in
+  `WSSystemCanCompositeWithMetal`.
+- **`powerd`/`loginwindow` hang fixed with `_hw_crypt`:** With the plugin
+  loaded, `powerd` blocked forever in `IOServiceOpen` on AppleKeyStore;
+  `loginwindow` blocked in `IOHIDPostEvent` waiting on powerd. Cause:
+  `_hw_crypt` in `AppleVPKeyStore` still waited for the absent
+  `IOAESAccelerator`. Patched `_hw_crypt` (`0xfffffe00089a88e0`) with the
+  clean-room corecrypto AES-256-CBC body from
+  `patch_boot26_full.py`; after reboot, `powerd`, `keybagd` and
+  `loginwindow` no longer block. Folded into `inject_el1_shim.py`
+  (`assemble_hw_crypt`, covered by `tests/test_inject_el1_shim.py`);
+  rebuilding the injected kernelcache from `vma2_arm64.img` with the current
+  kext sources reproduces the flashed `vma2_arm64_e_usbfix.img` byte-for-byte
+  (md5 `c2b8fde484ca9ca2af0809614f2b494c`).
+- **GUI/framebuffer reached:** Seeded `AppleLanguages=[en-US]` and
+  `AppleLocale=en_US` in `/Library/Preferences/.GlobalPreferences.plist`
+  and root's preferences, and posted `com.apple.lca.done` to bypass a
+  stuck `Language Chooser` wait in `SCNetworkSetEstablishDefaultConfiguration`.
+  `SetupAssistantSpringboard`, `Setup Assistant` (PID 3519), `MenuBarAgent`,
+  `WindowManager`, `WallpaperAgent` and wallpaper extensions launched;
+  `WindowServer` presented frames and HDMI output came alive (gray
+  gradient / Setup Assistant background). `gui/248` (setup user) exists.
+- **USB dock/HID:** A USB hub (`05e3:0608`, 4 downstream ports) on xHCI1
+  port 1 enumerated, along with a Logitech receiver (`046d:c53f`) and a
+  Dell keyboard (`413c:2107`); both published native `IOHIDDevice`
+  keyboard instances. However, shortly afterward the system stopped
+  responding (serial output and Ethernet both stopped), although no panic
+  string was printed. Likely suspects: hub/port disconnect teardown
+  (`teardown_slot_locked` calling `IOService::terminate` under the xHCI
+  lock), HID report path (`IOHIDDevice::handleReport`), or hub port
+  power handling. This is the remaining blocker for a full interactive
+  Setup Assistant test; `_hw_crypt` + language-seeding changes and the
+  current TrustCache are still hardware-state only (EFI images patched on
+  the card; source updates/commit pending).
+
+### 2026-12-14: USB dock at boot works (hotplug not the path)
+
+Per maintainer guidance, USB enumerates once at boot. Booting with the
+USB dock connected enumerated the 4-port hub (`05e3:0608`), Logitech
+receiver (`046d:c53f`) and Dell keyboard (`413c:2107`) at boot on
+xHCI0 port 1; both HID keyboards were published and the system stayed
+up/stable with Ethernet and framebuffer working. Earlier hotplug/replug
+testing is not representative of the supported bring-up path until the
+HID report and teardown paths are audited. `xhci_rp1.cpp` now defers HID
+report delivery and `IOService::terminate` to outside the controller lock and
+keeps bounded bring-up diagnostics; the boot-time enumeration path is what is
+verified on hardware, while interactive keyboard/mouse input still needs an
+on-hardware test.
+
+### 2026-12-15: Unlocked Aqua desktop reached; Dock RGBA16Float icons still missing
+
+With the USB boot enumeration path active, the Brew auto-login desktop was
+brought up on physical HDMI (1920x1080): Golden Gate wallpaper, menu bar with
+Finder menus/clock, Finder desktop volume icons, Notification Center banner,
+and the Liquid Glass Dock pill with Trash all render. Two non-driver login
+issues were fixed first: removed the stale per-user `MiniBuddyLaunch` /
+`MiniBuddyLaunchCount` keys in `/Users/Brew/Library/Preferences/com.apple.loginwindow.plist`
+(Setup Assistant was being launched on login and rendering an unsupported
+heavy Metal surface), and set `autoLoginUserScreenLocked=false` (absent key
+defaulted to lock-screen login) plus disabled display sleep/screensaver and
+started `caffeinate`. `autoLoginUserScreenLocked` was also written to
+`/Library/Preferences/com.apple.loginwindow` and confirmed via `plutil`.
+`/dev/console` pmset now reports `displaysleep=0`, `sleep=0`.
+
+- **Physical framebuffer verification:** built an ad-hoc arm64 helper
+  `fb_shot` (IOAccelV3DUserClient selector 9 + memory type 0xFB00) which maps
+  the live 1920x1080 framebuffer and writes a 1280x720 PPM; the captured
+  physical image matches the compositor output.
+- **Dock icon defect isolated:** the 20 Dock app icons are uploaded by
+  WindowServer as `128x128` `RGBA16Float` (`pf=115`) textures via
+  `replaceRegion`, then drawn as `TimgXhfcn_Isrc` quads at 64x64 inside the
+  Dock. The CPU decoder (`ravyn_read_px_bgra_a`) produces correct Finder icon
+  pixels (`/private/tmp/ravyn_dbg_icon.ppm`), but the hardware
+  `RV_PIPE_2D_TEX_RGBA16F` blit produces no visible pixels in the frame.
+  `MalumV3DMetal.m` now gates that hardware path behind
+  `RAVYN_WS_HW_RGBA16F` (use CPU bilinear/gamma fallback by default) and adds
+  missing Metal SPI implementations (`setFragmentTexture:atTextureIndex:samplerState:atSamplerIndex:`,
+  `generateMipmapsForTexture:`, `setProtectionOptions:`), all compile-verified.
+- **Plugin deployment blocker:** WindowServer loads the bundle from
+  `/System/Library/Extensions/RavynV3DMetal.bundle` (confirmed with `lsof`),
+  not `/Library/GPUBundles`. That path is on the read-only sealed system
+  volume; `mount -uw /` is rejected (`Operation not permitted`), and trying
+  alternate `MetalPluginName` values (including a `/Library/GPUBundles` bundle)
+  makes WindowServer abort in `__WSSystemCanCompositeWithMetal_block_invoke`
+  because Metal finds no device. Raw `/dev/disk*` block devices for mounted
+  volumes also return `Operation not permitted` even as root. `/Library/GPUBundles`
+  was restored to its original pre-experiment contents and the experimental
+  `RavynV3DMetalPi5.bundle` was removed. Therefore the CPU-fallback plugin was
+  built locally from the merged tree but is not deployed; the old Extensions
+  copy remains the one loaded, and a BaseSystem SU session (or another verified
+  signed-bundle replacement path) is required to replace it. The CPU
+  `RGBA16Float` fallback and added Metal SPI methods remain unverified on
+  hardware.
+- **USB status on this boot:** `[RAVYN-USB]` serial log shows xHCI0/xHCI1
+  online with `ports=3 ... conn=0x0`; no USB keyboard/mouse were attached
+  after the last power cycle, so interactive HID testing is still pending.
+- **Upstream merge and cleanup:** `origin/main` was merged into
+  `fix/kpi-chained-fixups` while keeping the fork's `boot-uuid` DT property and
+  upstream's compatible-override disable for `iosurface-mapper`. The
+  experimental firmware `set_reboot_flags` selector (`0xFB00`) and
+  `ravyn_tryboot.c` helper were dropped rather than committed. Host builds of
+  the merged Metal plugin and KEXT ELF compile, but the merged tree has not
+  been booted on hardware; the known-good recovery image remains on the card.

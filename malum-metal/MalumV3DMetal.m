@@ -867,6 +867,10 @@ typedef struct {
 - (void)setFragmentBuffer:(RavynV3DMTLBuffer *)buf offset:(NSUInteger)off atIndex:(NSUInteger)idx;
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)len atIndex:(NSUInteger)idx;
 - (void)setFragmentTexture:(id)tex atIndex:(NSUInteger)idx;
+- (void)setFragmentTexture:(id)tex
+            atTextureIndex:(NSUInteger)texIdx
+              samplerState:(id)sampler
+            atSamplerIndex:(NSUInteger)samplerIdx;
 - (void)setFragmentSamplerState:(id)s atIndex:(NSUInteger)idx;
 - (void)drawPrimitives:(NSUInteger)primType vertexStart:(NSUInteger)vstart vertexCount:(NSUInteger)vcount;
 - (void)drawPrimitives:(NSUInteger)primType vertexStart:(NSUInteger)vstart vertexCount:(NSUInteger)vcount instanceCount:(NSUInteger)icount;
@@ -1943,6 +1947,9 @@ RAVYN_RESOLVE_FALLBACK
 - (NSUInteger)storageMode { return 0; }
 - (NSUInteger)cpuCacheMode { return 0; }
 - (NSUInteger)protectionOptions { return 0; }
+- (void)setProtectionOptions:(NSUInteger)options {
+    (void)options;
+}
 - (void)setResponsibleProcess:(int)pid { (void)pid; }
 - (NSUInteger)setPurgeableState:(NSUInteger)s { return s; }
 - (NSString *)label { return _label; }
@@ -2020,6 +2027,9 @@ RAVYN_RESOLVE_FALLBACK
 - (NSUInteger)allocatedSize { return _bytesLen; }
 - (NSUInteger)bytesPerRow { return _pitch; }
 - (NSUInteger)protectionOptions { return 0; }
+- (void)setProtectionOptions:(NSUInteger)options {
+    (void)options;
+}
 - (void)setResponsibleProcess:(int)pid { (void)pid; }
 - (NSUInteger)setPurgeableState:(NSUInteger)s { return s; }
 - (id)newTextureViewWithPixelFormat:(NSUInteger)pf { (void)pf; return [self retain]; }
@@ -2828,6 +2838,9 @@ RAVYN_RESOLVE_FALLBACK
 - (NSUInteger)cpuCacheMode { return _cpuCacheMode; }
 - (NSUInteger)hazardTrackingMode { return _hazardTrackingMode; }
 - (NSUInteger)protectionOptions { return 0; }
+- (void)setProtectionOptions:(NSUInteger)options {
+    (void)options;
+}
 - (NSUInteger)type { return 0; }
 - (NSString *)label { return _label; }
 - (void)setLabel:(NSString *)label { if (_label) [_label release]; _label = label ? [label retain] : nil; }
@@ -2869,6 +2882,9 @@ RAVYN_RESOLVE_FALLBACK
 
 @implementation RavynV3DMTLBlitCommandEncoder
 RAVYN_RESOLVE_FALLBACK
+- (void)generateMipmapsForTexture:(RavynV3DMTLTexture *)tex {
+    if (ravyn_is_cls(tex, "RavynV3DMTLTexture")) tex->_uifDirty = 1;
+}
 - (void)copyFromBuffer:(RavynV3DMTLBuffer *)src sourceOffset:(NSUInteger)srcOff
               toBuffer:(RavynV3DMTLBuffer *)dst destinationOffset:(NSUInteger)dstOff
                   size:(NSUInteger)size {
@@ -3253,6 +3269,14 @@ RAVYN_RESOLVE_FALLBACK
 }
 - (void)setFragmentTexture:(id)tex atIndex:(NSUInteger)idx {
     if (idx < 32) ravyn_assign_retained((id *)&_fragTex[idx], tex, "RavynV3DMTLTexture");
+}
+- (void)setFragmentTexture:(id)tex
+            atTextureIndex:(NSUInteger)texIdx
+              samplerState:(id)sampler
+            atSamplerIndex:(NSUInteger)samplerIdx {
+    if (texIdx < 32) ravyn_assign_retained((id *)&_fragTex[texIdx], tex, "RavynV3DMTLTexture");
+    (void)sampler;
+    (void)samplerIdx;
 }
 - (void)setFragmentSamplerState:(id)s atIndex:(NSUInteger)idx { (void)s; (void)idx; }
 
@@ -3784,11 +3808,15 @@ static int gRavynDumpedIcon = 0;
             uint32_t xrFlags = 0u;
             if ((spf == 80u || spf == 81u) && (src->_pitch & 3u) == 0) {
                 pipeId = RV_PIPE_2D_TEX_BGRA;
-            } else if (spf == 115u && (src->_pitch & 7u) == 0) {
+            } else if (spf == 115u && (src->_pitch & 7u) == 0 && getenv("RAVYN_WS_HW_RGBA16F")) {
+                /* WindowServer's RGBA16Float Dock icons rendered empty through the HW 2D
+                 * RGBA16F path; keep the calibrated CPU bilinear/gamma converter as the
+                 * default and retain the HW path behind an env gate for investigation. */
                 pipeId = RV_PIPE_2D_TEX_RGBA16F;
             } else if (spf == 1u || spf == 10u || spf == 11u) {
                 pipeId = RV_PIPE_2D_TEX_A8;
-            } else if ((spf == 550u || spf == 551u || spf == 554u || spf == 555u) && (src->_pitch & 3u) == 0) {
+            } else if ((spf == 550u || spf == 551u || spf == 554u || spf == 555u) &&
+                       (src->_pitch & 3u) == 0) {
                 pipeId = RV_PIPE_2D_TEX_XR10_2P;
                 if ((spf == 550u || spf == 551u) && src->_alphaContents &&
                     (uintptr_t)src->_alphaContents > (uintptr_t)src->_contents) {

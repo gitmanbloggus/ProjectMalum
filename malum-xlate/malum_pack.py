@@ -214,6 +214,10 @@ def main():
         dt.put("/device-tree/chosen", "boot-ramdmg-extents", struct.pack("<QQ", RD_PA, rd_sz))
         dt.put("/device-tree/chosen", "apfs-preboot-uuid", b"D10C5F4D-49C2-499F-96A2-16C7463AC473\x00")
     elif args.preboot_uuid:
+        # Both properties are set as the QEMU RAMDisk DT does; ignition reports
+        # chosen/boot-uuid as its "volume group uuid" and uses it for the preboot
+        # group directory name.
+        dt.put("/device-tree/chosen", "boot-uuid", args.preboot_uuid.encode() + b"\x00")
         dt.put("/device-tree/chosen", "apfs-preboot-uuid", args.preboot_uuid.encode() + b"\x00")
 
     # 4 Cortex-A76 cores (vmpidr_el2 virtualizes MPIDR=0..3 so cpuN/reg stays 0..3!)
@@ -236,10 +240,13 @@ def main():
     dt.set("/device-tree/arm-io/gic", "compatible", b"ARM,gicv2\x00")
     dt.set("/device-tree/arm-io/gic", "reg", struct.pack("<QQQQ", 0x7fff9000, 0x1000, 0x7fffa000, 0x2000))  # GIC-400!
 
-    drops = ["pcie", "aes", "avp-ctrr", "avp-rtc", "avp-sealed-registers", "gfx", "pl061-buttons", "pvpanic",
-             # Paravirt IOSurface mapper: its reg (0x20210000) lands on real BCM2712 MMIO through the arm-io
-             # ranges, and the APV-IOSFC driver writing there stops every core from seeing GIC-400 nIRQ.
-             "iosurface-mapper"]
+    # Keep Apple's paravirtual IOSurface mapper from matching this node: its
+    # reg translates through arm-io/ranges onto real BCM2712 MMIO, which
+    # corrupts hardware state and stops interrupts arriving on all cores.
+    if "/device-tree/arm-io/iosurface-mapper" in dt.nodes:
+        dt.set("/device-tree/arm-io/iosurface-mapper", "compatible", b"malum-disabled,iosurface-disabled\x00")
+
+    drops = ["pcie", "aes", "avp-ctrr", "avp-rtc", "avp-sealed-registers", "gfx", "pl061-buttons", "pvpanic"]
     if not args.keep_rtc:
         drops.append("pl031-rtc")
     else:
